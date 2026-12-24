@@ -69,13 +69,6 @@ Set-Location -LiteralPath $WorkDir
 $e = [char]27; $o = "$e[38;2;217;119;87m"; $m = "$e[38;2;139;144;160m"; $r = "$e[0m"; $b = "$e[1m"
 # Riga rtk solo se installato.
 $saved = if (Get-Command rtk -ErrorAction SilentlyContinue) { try { $j = rtk gain -f json 2>$null | Out-String | ConvertFrom-Json; if ($j.summary) { [string]::Format([cultureinfo]$(if ($it) { 'it-IT' } else { 'en-US' }), (T '{0:N1}M tokens with rtk ({1:N0}%)' '{0:N1}M token con rtk ({1:N0}%)'), ($j.summary.total_saved / 1e6), $j.summary.avg_savings_pct) } } catch { $null } }
-$configPath = if ($env:CLAUDE_CONFIG_DIR) { Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json' } else { Join-Path $env:USERPROFILE '.claude\settings.json' }
-# Per l'indicatore (claude-stato.exe): cio' che Claude Code non gli dice. Modalita' = --permission-mode, altrimenti quella delle impostazioni.
-$n = [array]::IndexOf($Rest, '--permission-mode')
-$env:CLAUDE_LAUNCHER_MODE = if ($n -ge 0 -and $n + 1 -lt $Rest.Count) { $Rest[$n + 1] } else {
-    $d = try { (Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json).permissions.defaultMode } catch { $null }
-    if ($d) { $d } else { 'default' }
-}
 # Modello chiesto: l'indicatore lo confronta con quello ottenuto e il launcher nasconde quello che non funziona.
 $k = [array]::IndexOf($Rest, '--model')
 $env:CLAUDE_LAUNCHER_ASK = if ($k -ge 0 -and $k + 1 -lt $Rest.Count) { $Rest[$k + 1] } else { '' }

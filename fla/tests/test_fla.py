@@ -1,5 +1,6 @@
 import os
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -58,6 +59,19 @@ class FlaTest(unittest.TestCase):
         self.env["FREELLM_BASE"] = "http://127.0.0.1:9"
         self.assertFalse(self.poll()["up"])
         self.server = Server()
+
+    def test_busy_app_is_up(self):
+        """Accesa ma impegnata: la porta accetta e la risposta non arriva."""
+        make_db(self.db)
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            self.env["FREELLM_BASE"] = f"http://127.0.0.1:{s.getsockname()[1]}"
+            self.assertTrue(self.poll()["up"])
+
+    def test_status_reads_again_when_old(self):
+        make_db(self.db)
+        for old in ({"at": time.time() - 7200, "up": True}, {"at": time.time(), "up": False}):
+            paths.write_json(self.cache / "fla.json", old)
+            self.assertRegex(self.fla("status")[1], r"FreeLLMAPI: 4/4 modelli \(aggiornato \d s fa\)")
 
     def test_fallback_silent_and_result_file(self):
         make_db(self.db)

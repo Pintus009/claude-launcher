@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "claude-launcher"
-version = "5.4.2"
+version = "5.4.3"
 dependencies = [
  "serde",
  "serde_json",

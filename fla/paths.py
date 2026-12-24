@@ -7,7 +7,7 @@ from pathlib import Path
 # Installato dal launcher, avvia-claude.ps1 mette tutte queste variabili sulla cartella dei dati.
 HERE = Path(__file__).resolve().parent
 CLAUDE_DIR = Path(os.environ.get("FLA_CLAUDE_DIR") or Path.home() / ".claude")
-# Cache in comune con l'indicatore (claude-stato.exe) e con hook.js: quota, modalità, stato di FreeLLMAPI.
+# Cache in comune con l'indicatore (claude-stato.exe) e con hook.js: quota, stato di FreeLLMAPI.
 CACHE = Path(os.environ.get("FLA_CACHE") or HERE.parent / "statusline" / "cache")
 # Stato dei flussi in corso: lo legge anche la mod fla/riga, che conosce solo la cartella dell'utente.
 FLOWS = Path(os.environ.get("FLA_FLOWS") or Path.home() / ".claude" / "freellm" / "flow")

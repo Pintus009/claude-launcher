@@ -1,15 +1,17 @@
-//! Barra di stato di Claude Code (`statusLine`), inclusa nel launcher: nessun Node, nessuna rete, nessun modello, zero token.
+//! Barra di stato di Claude Code (`statusLine`), inclusa nel launcher: nessun Node, nessun modello, zero token. Niente rete: solo un
+//! tentativo sulla porta locale di FreeLLMAPI.
 //!   claude-stato          legge da stdin il JSON di Claude Code e scrive una riga
-//!   claude-stato hook     hook UserPromptSubmit: salva la modalità dei permessi, che la barra non riceve
+//!   claude-stato hook     non fa più nulla: lo chiamano ancora le sessioni aperte da un launcher fino alla 5.4.2
 //!   claude-stato --prova  dice solo che parte (lo usa il launcher)
 //! Non deve mai rompere Claude Code: qualunque cosa succeda esce una riga e il codice è 0.
 use serde_json::{json, Map, Value};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FLA_STALE: f64 = 60.0; // secondi tra due letture di FreeLLMAPI
 const TAIL: u64 = 4 * 1024 * 1024; // quanto leggere al massimo della trascrizione in una volta
@@ -33,7 +35,7 @@ fn home() -> PathBuf {
 fn bin() -> PathBuf {
     std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default()
 }
-/// In comune con fla (modalità, quota, stato di FreeLLMAPI) e con il launcher (quota).
+/// In comune con fla (quota, stato di FreeLLMAPI) e con il launcher (quota).
 fn cache() -> PathBuf {
     std::env::var_os("STATUS_CACHE").map(PathBuf::from).unwrap_or_else(|| bin().join("..").join("statusline").join("cache"))
 }
@@ -146,7 +148,7 @@ const TEXT: Color = (0xff, 0xff, 0xff, 37);
 fn level(p: f64) -> Color {
     if p >= CRIT_AT { CRIT } else if p >= WARN_AT { WARN } else { OK }
 }
-/// Sforzo e permessi con i nomi del launcher (EFFORTS e PERMS in lib/options.ts); uno sconosciuto resta com'è.
+/// Sforzo con i nomi del launcher (EFFORTS in lib/options.ts); uno sconosciuto resta com'è.
 fn name(v: &str) -> &str {
     match v {
         "low" => "basso",
@@ -154,11 +156,6 @@ fn name(v: &str) -> &str {
         "high" => "alto",
         "xhigh" => "molto alto",
         "max" => "massimo",
-        "default" => "chiedi sempre",
-        "acceptEdits" => "accetta modifiche",
-        "auto" => "automatico",
-        "plan" => "pianifica",
-        "bypassPermissions" => "bypass",
         _ => v,
     }
 }
@@ -401,14 +398,33 @@ fn spawn_poller(script: &Path, now: f64) {
         return;
     }
     let (dir, lock) = (cache(), cache().join("fla.lock"));
-    if mtime(&lock).is_some_and(|t| now - t < FLA_STALE) {
+    // abs: una data nel futuro (orologio di Windows rimesso indietro) non deve fermare le letture
+    if mtime(&lock).is_some_and(|t| (now - t).abs() < FLA_STALE) {
         return;
     }
-    if fs::create_dir_all(&dir).and_then(|_| fs::write(&lock, "")).is_err() {
+    if fs::create_dir_all(&dir).and_then(|_| fs::write(&lock, now.to_string())).is_err() {
         return;
     }
     // pyw, non py: senza console propria, py.exe ne farebbe aprire una visibile a python.exe
     detached("pyw", &["-3".as_ref(), "-S".as_ref(), "-E".as_ref(), script.as_os_str(), dir.as_os_str()], &[]);
+}
+
+/// La porta di FreeLLMAPI accetta adesso? None se FREELLM_BASE ha un nome da cercare in rete: vale l'ultima lettura.
+/// Da accesa risponde in meno di un millisecondo, anche mentre lavora; da spenta si aspetta fino al limite.
+fn fla_listening() -> Option<bool> {
+    let addr = match env("FREELLM_BASE").filter(|b| !b.is_empty()) {
+        Some(b) => {
+            let host = b.split("://").last()?.split('/').next()?.replace("localhost", "127.0.0.1");
+            host.parse().or_else(|_| format!("{host}:{}", if b.starts_with("https") { 443 } else { 80 }).parse()).ok()?
+        }
+        None => {
+            // se 31415 è occupata FreeLLMAPI ne prende un'altra e la scrive qui
+            let cfg = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("FreeLLMAPI").join("config.json");
+            let port = read_json(&cfg).and_then(|c| u16::try_from(c["port"].as_u64()?).ok()).filter(|p| *p > 0).unwrap_or(31415);
+            SocketAddr::from(([127, 0, 0, 1], port))
+        }
+    };
+    Some(TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok())
 }
 
 // ---------- cose che Claude Code non dice ----------
@@ -519,18 +535,6 @@ fn line(raw: &[u8], now: f64) -> String {
         write_json(&usage, &Value::Object(snap.clone()));
     }
 
-    // riprendendo una sessione il file può essere di un avvio precedente: vale solo se è di questo. Fuori dal launcher l'ora di
-    // avvio si ricava da quanto la sessione è aperta
-    let start = Some(env_num("CLAUDE_LAUNCHER_START")).filter(|t| *t > 0.0)
-        .or_else(|| p["cost"]["total_duration_ms"].as_f64().map(|t| now - t / 1000.0 - 5.0)).unwrap_or(0.0);
-    let saved = cache().join("mode").join(&sid);
-    let mode = Some(saved).filter(|f| !sid.is_empty() && mtime(f).is_some_and(|t| t >= start))
-        .and_then(|f| fs::read_to_string(f).ok())
-        // scritta in una sessione del launcher poi ripresa a mano: dice il suo avvio, e non è questo
-        .filter(|s| s.lines().nth(1).is_none_or(|t| t == env("CLAUDE_LAUNCHER_START").unwrap_or_default()))
-        .and_then(|s| s.lines().next().map(|m| m.trim().to_string())).filter(|s| !s.is_empty())
-        .or_else(|| env("CLAUDE_LAUNCHER_MODE").filter(|s| !s.is_empty()));
-
     let c = Paint::new();
     let mut head = vec![format!("\x1b[1m{}", c.on(ACCENT, p["model"]["display_name"].as_str().unwrap_or("Claude")))];
     if let Some(e) = p["effort"]["level"].as_str() {
@@ -542,18 +546,20 @@ fn line(raw: &[u8], now: f64) -> String {
     if p["fast_mode"] == json!(true) {
         head.push(c.on(WARN, "fast"));
     }
-    if let Some(m) = &mode {
-        head.push(c.on(TEXT, name(m)));
-    }
+    // la modalità dei permessi no: Claude Code non la passa e con Maiusc+Tab qui resterebbe quella di prima. La scrive lui, sotto
 
     let wins = current(&snap, now, srv);
     let poll = poller();
     let fla = poll.as_ref().and_then(|_| read_json(&cache().join("fla.json")));
-    if let Some(script) = &poll {
-        if fla.as_ref().is_none_or(|f| now - f["at"].as_f64().unwrap_or(0.0) > FLA_STALE) {
-            spawn_poller(script, now);
-        }
+    let old = fla.as_ref().is_none_or(|f| (now - f["at"].as_f64().unwrap_or(0.0)).abs() > FLA_STALE);
+    if let Some(script) = poll.as_ref().filter(|_| old) {
+        spawn_poller(script, now);
     }
+    // la lettura nuova si vede solo al prossimo giro: una vecchia, o che dice «spento», si controlla subito
+    let fla_up = fla.as_ref().is_some_and(|f| {
+        let up = f["up"] == json!(true);
+        if up && !old { up } else { fla_listening().unwrap_or(up) }
+    });
 
     // cut: quanti pezzi togliere se la finestra è stretta (costo, poi timer settimanale, poi timer 5h)
     let build = |cut: usize| {
@@ -582,27 +588,14 @@ fn line(raw: &[u8], now: f64) -> String {
         }
         if let Some(f) = &fla {
             let (a, t) = (f["active"].as_i64().unwrap_or(0), f["total"].as_i64().unwrap_or(0));
-            let up = f["up"] == json!(true);
-            let color = if !up { DIM } else if t > 0 && a * 2 >= t { OK } else if a > 0 { WARN } else { CRIT };
-            parts.push(c.on(color, &if up { format!("FLA {a}/{t}") } else { "FLA spento".into() }));
+            let color = if !fla_up { DIM } else if t > 0 && a * 2 >= t { OK } else if a > 0 { WARN } else { CRIT };
+            parts.push(c.on(color, &if fla_up { format!("FLA {a}/{t}") } else { "FLA spento".into() }));
         }
         parts.join(&c.on(DIM, " │ "))
     };
     let columns = env_num("COLUMNS");
     let max = if columns > 0.0 { columns - 4.0 } else { f64::INFINITY }; // Claude Code tiene 4 colonne per i margini
     (0..=3).map(build).find(|s| width(s) as f64 <= max).unwrap_or_else(|| build(3))
-}
-
-fn hook(raw: &[u8]) {
-    let Ok(p) = serde_json::from_slice::<Value>(raw) else { return };
-    let sid = session(&p);
-    if let Some(mode) = p["permission_mode"].as_str().filter(|m| !m.is_empty() && !sid.is_empty()) {
-        let dir = cache().join("mode");
-        let _ = fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join(sid), match env("CLAUDE_LAUNCHER_START") {
-            Some(t) => format!("{mode}\n{t}"),
-            None => mode.to_string(),
-        }));
-    }
 }
 
 fn main() {
@@ -616,7 +609,6 @@ fn main() {
         let mut raw = Vec::new();
         let _ = std::io::stdin().read_to_end(&mut raw);
         if arg == "hook" {
-            hook(&raw);
             return None;
         }
         // STATUS_NOW: solo per i test

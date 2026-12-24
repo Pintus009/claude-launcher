@@ -62,14 +62,6 @@ class HookTest(unittest.TestCase):
             del os.environ["CLAUDE_CONFIG_DIR"]
         self.assert_short(self.hook("che ore sono?"))
 
-    def test_mode_recorded(self):
-        self.hook(mode="acceptEdits")
-        self.assertEqual((self.cache / "mode" / "abc-1").read_text(encoding="utf-8"), "acceptEdits")
-
-    def test_bad_session_id_not_used_as_path(self):
-        self.hook(sid="../../evil")
-        self.assertFalse((self.cache / "mode").exists() and any((self.cache / "mode").iterdir()))
-
     def test_heavy_prompt(self):
         out = self.hook("Implementa il modulo di parsing dei log con test e gestione degli errori per tutti i formati")
         self.assert_short(out)

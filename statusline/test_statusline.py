@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import socket
 import shutil
 import statistics
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 NOW = 1_800_000_000.0
 STATO = Path(__file__).resolve().parent.parent / "app" / "src-tauri" / "stato"
 # STATUS_EXE: un altro programma da provare al posto di quello appena compilato
+CLOSED = "http://127.0.0.1:9"  # porta su cui non ascolta nessuno
 CMD = [os.environ["STATUS_EXE"]] if os.environ.get("STATUS_EXE") else [str(STATO / "target" / "release" / "claude-stato.exe")]
 if CMD[0].endswith(".js"):
     CMD = [shutil.which("node"), *CMD]
@@ -48,7 +50,7 @@ class StatuslineTest(unittest.TestCase):
     def env(self, **env):
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_LAUNCHER_", "CLAUDE_CONFIG_DIR", "PRISM_", "STATUS_")) and k != "COLUMNS"}
         return {**e, "STATUS_CACHE": self.tmp.name, "STATUS_TMP": self.tmp.name, "STATUS_NOW": str(NOW), "STATUS_UPTIME": "5000",
-                "STATUS_NO_POLL": "1", "FREELLM_DB": __file__, "STATUS_FLAPOLL": __file__, "STATUS_TOAST_LOG": str(self.toasts), **env}
+                "STATUS_NO_POLL": "1", "FREELLM_DB": __file__, "STATUS_FLAPOLL": __file__, "FREELLM_BASE": CLOSED, "STATUS_TOAST_LOG": str(self.toasts), **env}
 
     def line(self, p, **env):
         raw = p if isinstance(p, str) else json.dumps(p)
@@ -65,16 +67,16 @@ class StatuslineTest(unittest.TestCase):
 
     def test_full_line(self):
         self.put("fla.json", {"at": NOW - 5, "up": True, "active": 40, "total": 52})
-        self.assertEqual(self.line(self.payload(), CLAUDE_LAUNCHER_MODE="plan"),
-                         "Opus 5.6 · alto · pianifica │ ctx ▰▰▱▱▱ 42% │ 5h 63% ↻2h10 │ sett 31% ↻2g11h │ $0.80 │ FLA 40/52")
+        self.assertEqual(self.line(self.payload()),
+                         "Opus 5.6 · alto │ ctx ▰▰▱▱▱ 42% │ 5h 63% ↻2h10 │ sett 31% ↻2g11h │ $0.80 │ FLA 40/52")
 
     def test_ultracode_and_fast_only_when_on(self):
         out = self.line(self.payload(fast_mode=False), CLAUDE_LAUNCHER_ULTRACODE="0")
         self.assertNotIn("ultracode", out)
         self.assertNotIn("fast", out)
         out = self.line(self.payload(fast_mode=True, session_id="sid2"), CLAUDE_LAUNCHER_ULTRACODE="1",
-                        CLAUDE_LAUNCHER_START=str(int(NOW - 100)), CLAUDE_LAUNCHER_MODE="plan")
-        self.assertTrue(out.startswith("Opus 5.6 · alto · ultracode · fast · pianifica │"), out)
+                        CLAUDE_LAUNCHER_START=str(int(NOW - 100)))
+        self.assertTrue(out.startswith("Opus 5.6 · alto · ultracode · fast │"), out)
 
     def test_ultracode_follows_the_session(self):
         env = {"CLAUDE_LAUNCHER_ULTRACODE": "0", "CLAUDE_LAUNCHER_START": str(int(NOW - 100))}
@@ -125,14 +127,44 @@ class StatuslineTest(unittest.TestCase):
             self.assertIn(part, b)
         self.assertNotIn("↻", b)
 
-    def test_mode_from_hook_cache_wins(self):
+    def test_no_permission_mode(self):
+        """Claude Code non la passa e la cambia con Maiusc+Tab: la barra non deve dirne una vecchia."""
         (self.dir / "mode").mkdir()
-        (self.dir / "mode" / "sid1").write_text("acceptEdits", encoding="utf-8")
-        self.assertIn("· accetta modifiche │", self.line(self.payload(), CLAUDE_LAUNCHER_MODE="plan"))
+        (self.dir / "mode" / "sid1").write_text("plan", encoding="utf-8")
+        out = self.line(self.payload(), CLAUDE_LAUNCHER_MODE="bypassPermissions")
+        self.assertTrue(out.startswith("Opus 5.6 · alto │"), out)
 
     def test_fla_down(self):
-        self.put("fla.json", {"at": NOW, "up": False})
-        self.assertIn("FLA spento", self.line(self.payload()))
+        for at, up in ((NOW, False), (NOW - 7200, False), (NOW - 7200, True), (NOW + 7200, True)):  # anche se era accesa due ore fa
+            self.put("fla.json", {"at": at, "up": up, "active": 40, "total": 52})
+            self.assertIn("FLA spento", self.line(self.payload()))
+
+    def test_fla_opened_after_the_last_reading(self):
+        """Lettura vecchia «spento» e FreeLLMAPI accesa: la prima riga dice già acceso."""
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            base = f"http://127.0.0.1:{s.getsockname()[1]}"
+            for at in (NOW, NOW - 7200):
+                self.put("fla.json", {"at": at, "up": False, "active": 40, "total": 52})
+                self.assertIn("FLA 40/52", self.line(self.payload(), FREELLM_BASE=base))
+                self.assertIn("FLA 40/52", self.line(self.payload(), FREELLM_BASE=base.replace("127.0.0.1", "localhost") + "/v1"))
+        # nome da cercare in rete: vale l'ultima lettura
+        self.assertIn("FLA spento", self.line(self.payload(), FREELLM_BASE="http://nome.invalid:1"))
+
+    def test_fla_port_from_its_config(self):
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            (self.dir / "FreeLLMAPI").mkdir()
+            self.put("FreeLLMAPI/config.json", {"port": s.getsockname()[1]})
+            self.put("fla.json", {"at": NOW, "up": False, "active": 40, "total": 52})
+            self.assertIn("FLA 40/52", self.line(self.payload(), FREELLM_BASE="", APPDATA=str(self.dir)))
+
+    def test_one_reading_a_minute(self):
+        """Il blocco si rinnova a ogni lettura: scriverlo vuoto lasciava la data della prima volta."""
+        lock = self.dir / "fla.lock"
+        lock.write_text("")
+        os.utime(lock, (NOW - 7200, NOW - 7200))
+        env = {k: v for k, v in self.env(STATUS_NOW=str(time.time())).items() if k != "STATUS_NO_POLL"}
+        subprocess.run(CMD, input=b"{}", capture_output=True, env=env)
+        self.assertLess(abs(time.time() - lock.stat().st_mtime), 10)
 
     def test_no_fla_without_freellmapi(self):
         self.put("fla.json", {"at": NOW, "up": True, "active": 40, "total": 52})
@@ -161,13 +193,11 @@ class StatuslineTest(unittest.TestCase):
             for color, text in (("232;138;95", "Opus 5.6"), ("108;203;95", "42%"), ("252;225;0", "5h 75%"), ("255;153;164", "sett 95%")):
                 self.assertIn(f"38;2;{color}m{text}", out)
 
-    def test_hook_saves_the_mode(self):
-        env = self.env()
-        for raw in ('{"session_id": "sid1", "permission_mode": "plan", "prompt": "ciao"}', "{", '{"session_id": "../x", "permission_mode": "auto"}'):
-            r = subprocess.run([*CMD, "hook"], input=raw.encode(), capture_output=True, env=env)
+    def test_old_hook_is_silent(self):
+        """Le sessioni aperte da un launcher fino alla 5.4.2 lo chiamano a ogni messaggio: ciò che scrive finirebbe a Claude."""
+        for raw in ('{"session_id": "sid1", "permission_mode": "plan", "prompt": "ciao"}', "{", ""):
+            r = subprocess.run([*CMD, "hook"], input=raw.encode(), capture_output=True, env=self.env())
             self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
-        self.assertEqual([f.name for f in (self.dir / "mode").iterdir()], ["sid1"])
-        self.assertIn("· pianifica │", self.line(self.payload()))
 
     def test_snapshot_kept_and_aged(self):
         self.line(self.payload())
@@ -278,28 +308,6 @@ class StatuslineTest(unittest.TestCase):
         self.line(self.payload(**opus))
         self.assertNotIn("model:fable", self.faults())
 
-    def test_mode_of_an_earlier_launch_ignored(self):
-        (self.dir / "mode").mkdir()
-        f = self.dir / "mode" / "sid1"
-        f.write_text("plan", encoding="utf-8")
-        env = {"CLAUDE_LAUNCHER_MODE": "bypassPermissions", "CLAUDE_LAUNCHER_START": str(int(NOW - 100))}
-        os.utime(f, (NOW - 500, NOW - 500))
-        self.assertIn("· bypass │", self.line(self.payload(), **env))
-        os.utime(f, (NOW, NOW))
-        self.assertIn("· pianifica │", self.line(self.payload(), **env))
-
-    def test_mode_outside_the_launcher(self):
-        """Senza l'ora di avvio del launcher vale solo una modalità scritta da quando la sessione è aperta."""
-        (self.dir / "mode").mkdir()
-        f = self.dir / "mode" / "sid1"
-        f.write_text("plan", encoding="utf-8")
-        p = self.payload()
-        p["cost"]["total_duration_ms"] = 100_000
-        os.utime(f, (NOW - 500, NOW - 500))
-        self.assertNotIn("pianifica", self.line(p))
-        os.utime(f, (NOW - 50, NOW - 50))
-        self.assertIn("· pianifica │", self.line(p))
-
     def api(self, ms, sid="sid1", **k):
         p = self.payload(session_id=sid, **k)
         p["cost"]["total_api_duration_ms"] = ms
@@ -359,13 +367,6 @@ class StatuslineTest(unittest.TestCase):
         """Riprendendo una sessione il tempo API può ripartire da quello di prima: non è una risposta senza limiti."""
         self.line(self.api(90_000, rl=False))
         self.assertNotIn("no_limits", self.usage())
-
-    def test_launcher_mode_not_used_by_hand(self):
-        """Modalità scritta in una sessione del launcher, poi ripresa a mano: non vale più."""
-        env = self.env(CLAUDE_LAUNCHER_START="1700000000")
-        subprocess.run([*CMD, "hook"], input=b'{"session_id": "sid1", "permission_mode": "plan"}', env=env, check=True)
-        self.assertIn("pianifica", self.line(self.payload(), CLAUDE_LAUNCHER_START="1700000000"))
-        self.assertNotIn("pianifica", self.line(self.payload()))
 
     def test_bad_input_never_crashes(self):
         for raw in ("", "{", "[]", "null", json.dumps({"rate_limits": {"five_hour": None}}), json.dumps({"context_window": {"used_percentage": -3}})):

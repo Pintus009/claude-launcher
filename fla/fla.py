@@ -182,6 +182,10 @@ def cmd_wait(args, timeout=600):
 
 def cmd_status(args):
     fla = read_json(CACHE / "fla.json", {}) or {}
+    if fla and (not fla.get("up") or abs(time.time() - fla.get("at", 0)) > 60):
+        # a sé: flapoll legge la cartella dai suoi argomenti
+        subprocess.run([sys.executable, str(HERE / "flapoll.py"), str(CACHE)], capture_output=True, timeout=30)
+        fla = read_json(CACHE / "fla.json", {}) or {}
     if fla:
         state = f"{fla.get('active', 0)}/{fla.get('total', 0)} modelli" if fla.get("up") else "spento"
         print(f"FreeLLMAPI: {state} (aggiornato {int(time.time() - fla.get('at', 0))} s fa)")

@@ -928,7 +928,7 @@ fn path_in(command: &str, name: &str) -> Option<PathBuf> {
         None => PathBuf::from(p),
     })
 }
-/// fla già collegato a mano nelle impostazioni (com'è sul PC dove nasce): hook che salva la modalità, plugin con la riga degli agenti.
+/// fla già collegato a mano nelle impostazioni (com'è sul PC dove nasce): hook che avvisa sulle quote, plugin con la riga degli agenti.
 fn fla_wired(settings: &[Value]) -> (bool, bool) {
     let hooks = settings.iter().filter_map(|s| s["hooks"]["UserPromptSubmit"].as_array()).flatten().filter_map(|g| g["hooks"].as_array()).flatten();
     let hook = hooks.flat_map(|h| std::iter::once(&h["command"]).chain(h["args"].as_array().into_iter().flatten())).filter_map(Value::as_str).any(|c| {
@@ -950,17 +950,11 @@ fn managed_settings() -> PathBuf {
 }
 /// Da questa versione Claude Code dà alla barra i limiti del piano.
 const LIMITS_MIN: [u32; 3] = [2, 1, 80];
-/// Da questa gli hook accettano `args`: prima "hook" andrebbe perso, e la riga della barra finirebbe in ogni messaggio.
-const HOOK_ARGS_MIN: [u32; 3] = [2, 1, 139];
-/// Aggiunge a --settings la barra e l'hook che le dice la modalità dei permessi. --settings vale più dell'account e del progetto: è
-/// sempre la nostra, anche se /statusline ne ha creata un'altra. Con gli hook spenti Claude Code spegne anche la barra.
-fn with_indicator(mut v: Value, exe: &Path, settings: &[Value], version: &str) -> Value {
-    if v["disableAllHooks"] == json!(true) {
-        return v;
-    }
-    v["statusLine"] = json!({ "type": "command", "command": barra::command_or_name(exe), "refreshInterval": 30 });
-    if !fla_wired(settings).0 && at_least(version, HOOK_ARGS_MIN) {
-        v["hooks"] = json!({ "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": exe, "args": ["hook"], "timeout": 5 }] }] });
+/// Aggiunge a --settings la barra. --settings vale più dell'account e del progetto: è sempre la nostra, anche se /statusline ne ha
+/// creata un'altra. Con gli hook spenti Claude Code spegne anche la barra.
+fn with_indicator(mut v: Value, exe: &Path) -> Value {
+    if v["disableAllHooks"] != json!(true) {
+        v["statusLine"] = json!({ "type": "command", "command": barra::command_or_name(exe), "refreshInterval": 30 });
     }
     v
 }
@@ -1066,6 +1060,8 @@ fn fla_place() -> Result<(), String> {
 /// All'apertura del launcher: barra pronta e collegata, fla aggiornato se è acceso.
 fn refresh_extras() {
     let _ = stato_ready();
+    // fino alla 5.4.2 la barra teneva qui la modalità di ogni sessione
+    let _ = fs::remove_dir_all(here().join("statusline").join("cache").join("mode"));
     if let Some(on) = barra::on() {
         barra::sync(on);
     }
@@ -1382,7 +1378,7 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     let bar = barra::on();
     if bar != Some(false) {
         match stato_ready() {
-            Ok(exe) => v = with_indicator(v, &exe, &settings, &cli().version),
+            Ok(exe) => v = with_indicator(v, &exe),
             Err(e) => no_bar = Some(e),
         }
         if bar.is_some() {
@@ -3087,7 +3083,7 @@ fn drop_session_env() {
     for k in [
         "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "NO_COLOR", "GIT_EDITOR", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE",
         "PSModulePath", "PSExecutionPolicyPreference", "NoDefaultCurrentDirectoryInExePath", "PYTHONIOENCODING", "COREPACK_ENABLE_AUTO_PIN",
-        "CLAUDE_LAUNCHER_ASK", "CLAUDE_LAUNCHER_MODE", "CLAUDE_LAUNCHER_START", "CLAUDE_LAUNCHER_ULTRACODE", "FLA_CACHE", "FLA_FLOWS", "FREELLM_STATE",
+        "CLAUDE_LAUNCHER_ASK", "CLAUDE_LAUNCHER_START", "CLAUDE_LAUNCHER_ULTRACODE", "FLA_CACHE", "FLA_FLOWS", "FREELLM_STATE",
     ] {
         std::env::remove_var(k);
     }
@@ -3209,11 +3205,11 @@ mod tests {
         drop_session_env();
         assert!(on("NO_COLOR"));
         // aperto da una sessione di Claude Code
-        for k in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GIT_EDITOR", "CLAUDE_LAUNCHER_MODE", "PROVA_RESTA"] {
+        for k in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GIT_EDITOR", "CLAUDE_LAUNCHER_ASK", "PROVA_RESTA"] {
             std::env::set_var(k, "1");
         }
         drop_session_env();
-        for k in ["NO_COLOR", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GIT_EDITOR", "CLAUDE_LAUNCHER_MODE"] {
+        for k in ["NO_COLOR", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "GIT_EDITOR", "CLAUDE_LAUNCHER_ASK"] {
             assert!(!on(k), "{k}");
         }
         assert!(on("PROVA_RESTA") && on("PATH"));
@@ -3811,19 +3807,11 @@ mod tests {
     fn barra_sempre_la_nostra() {
         let dir = tmp("barra è qui");
         let exe = dir.join("bin").join(STATO_EXE);
-        let new = "2.1.354";
-        let mine = [json!({ "statusLine": { "type": "command", "command": "bash ~/mia.sh" } })];
-        // anche con quella creata da /statusline
-        let v = with_indicator(json!({ "ultracode": true }), &exe, &mine, new);
+        let v = with_indicator(json!({ "ultracode": true }), &exe);
         assert!(v["statusLine"]["command"].as_str().unwrap().contains("claude-stato"));
         assert_eq!(v["ultracode"], json!(true));
-        assert_eq!(v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["args"], json!(["hook"]));
-        assert_eq!(with_indicator(json!({ "disableAllHooks": true }), &exe, &[], new), json!({ "disableAllHooks": true }));
-        // Claude Code vecchio o sconosciuto: barra sì, hook con argomenti no
-        for old in ["2.1.138", ""] {
-            let v = with_indicator(json!({}), &exe, &[], old);
-            assert!(v["statusLine"].is_object() && v["hooks"].is_null());
-        }
+        assert!(v["hooks"].is_null());
+        assert_eq!(with_indicator(json!({ "disableAllHooks": true }), &exe), json!({ "disableAllHooks": true }));
         fs::remove_dir_all(&dir).unwrap();
     }
 

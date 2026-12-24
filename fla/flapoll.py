@@ -1,14 +1,14 @@
 """Stato di FreeLLMAPI in <cache>/fla.json: modelli attivi/totali, quota per provider, errori recenti.
-Legge il DB in sola lettura e fa solo un GET locale per sapere se l'app è accesa. Uso: flapoll.py <cartella cache>
-(lo avvia claude-stato.exe, al massimo una volta al minuto)."""
+Legge il DB in sola lettura e prova solo la porta locale per sapere se l'app è accesa. Uso: flapoll.py <cartella cache>
+(lo avvia claude-stato.exe, al massimo una volta al minuto; `fla status` se la lettura è vecchia)."""
 import json
 import os
+import socket
 import sqlite3
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 CACHE = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "statusline" / "cache"
 FREELLM_DB = Path(os.environ.get("FREELLM_DB") or Path(os.environ.get("APPDATA", "")) / "FreeLLMAPI" / "freeapi.db")
@@ -47,12 +47,12 @@ USABLE = """SELECT m.platform, m.model_id FROM models m
   AND m.platform IN (SELECT platform FROM api_keys WHERE enabled = 1)"""
 
 
-def is_up(timeout=1.5):
+def is_up(timeout=1.0):
+    """Basta che la porta accetti: durante un lavoro lungo l'app può metterci secondi a rispondere, ed è accesa lo stesso."""
     try:
-        urllib.request.urlopen(FREELLM_BASE + "/v1/models", timeout=timeout).close()
-    except urllib.error.HTTPError:
-        return True  # 401 senza chiave: l'app risponde
-    except (urllib.error.URLError, OSError):
+        u = urlsplit(FREELLM_BASE)
+        socket.create_connection((u.hostname, u.port or (443 if u.scheme == "https" else 80)), timeout).close()
+    except (OSError, ValueError):
         return False
     return True
 

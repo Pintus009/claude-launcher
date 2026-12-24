@@ -1,5 +1,5 @@
 // Hook UserPromptSubmit del launcher: nessun modello, nessuna rete, esce sempre con 0.
-// Salva il permission mode per la statusline. Inietta al massimo una riga (≤25 token) solo se il prompt è pesante
+// Inietta al massimo una riga (≤25 token) solo se il prompt è pesante
 // o la quota è quasi finita; altrimenti non scrive nulla (stdout vuoto = zero token).
 const fs = require('fs');
 const path = require('path');
@@ -16,11 +16,6 @@ try {
   const raw = fs.readFileSync(0, 'utf8');
   const input = raw.trim() ? JSON.parse(raw) : null;
   if (!OFF && input && typeof input === 'object' && !Array.isArray(input)) {
-    const sid = String(input.session_id || '');
-    if (/^[\w-]+$/.test(sid) && input.permission_mode) {
-      fs.mkdirSync(path.join(CACHE, 'mode'), { recursive: true });
-      fs.writeFileSync(path.join(CACHE, 'mode', sid), String(input.permission_mode));
-    }
     const prompt = String(input.prompt || '');
     const heavy = prompt.length > 1500 || (prompt.length > 60 && HEAVY.test(prompt));
     let quota = null;
