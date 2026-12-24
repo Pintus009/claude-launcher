@@ -1,0 +1,50 @@
+/* Linea: colori, caratteri e misure. Ogni colore ha un valore chiaro e uno scuro; il colore del progetto
+   (--linea, --su-linea) lo mette App.tsx dal progetto aperto; --tratto (app.css) è lo stesso colore per ciò che si
+   disegna sullo sfondo. Contrasti AA controllati da scripts/contrasto.mjs. */
+@font-face { font-family: 'Archivo'; font-style: normal; font-display: block; font-weight: 100 900; font-stretch: 62% 125%; src: url('../fonts/archivo-latin-ext-wdth-normal.woff2') format('woff2-variations'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Archivo'; font-style: normal; font-display: block; font-weight: 100 900; font-stretch: 62% 125%; src: url('../fonts/archivo-latin-wdth-normal.woff2') format('woff2-variations'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+:root {
+  color-scheme: light dark;
+
+  /* fondi: il contenuto, la barra dei progetti, i pezzi che si toccano */
+  --sfondo: light-dark(#fbfcfd, #23282c);
+  --lato: light-dark(#e3e7e9, #14181a);
+  --piano: light-dark(#e2e7ea, #30373d);
+  --piano-su: light-dark(#ccd4d8, #3b444b);
+  --sopra: light-dark(#ffffff, #30373d);
+
+  --testo: light-dark(#191c1f, #eef1f3);
+  --testo-2: light-dark(#454f56, #b3bdc4);
+  --bordo: light-dark(#d3dadd, #3d464d);
+  --bordo-campo: light-dark(#77828a, #7d8992);
+
+  /* stati: sempre con una parola o un'icona accanto */
+  --avviso: light-dark(#7a5200, #f6c04d);
+  --ocra: light-dark(#965e00, #f6c04d); /* riempimento delle barre: il giallo che si vede anche sul chiaro */
+  --critico: light-dark(#b3261e, #ff9b8f);
+
+  /* barra dei progetti: riga sotto il mouse, pagina scelta */
+  --lato-su: light-dark(#ccd4d7, #2a3035);
+  --lato-scelta: light-dark(#b8c2c7, #3b444b);
+
+  --linea: #566776;
+  --su-linea: #ffffff;
+  /* pulsante principale e scheda scelta: nei progetti il colore della linea, altrove il negativo */
+  --azione: var(--testo);
+  --su-azione: var(--sfondo);
+
+  --carattere: 'Archivo', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --insegna: 'Archivo', 'Segoe UI', sans-serif; /* nome del progetto: grande, resta Archivo anche senza smussatura */
+  --mono: 'Cascadia Mono', 'Cascadia Code', Consolas, monospace;
+  --spazio: 1px; /* tra le parole: quello di Archivo è stretto */
+
+  --r-sigla: 4px;
+  --r-comando: 6px;
+  --r-menu: 8px;
+  --r-finestra: 10px;
+
+  --svelto: cubic-bezier(.23, 1, .32, 1);
+}
+/* smussatura dei caratteri spenta in Windows (la riconosce main.tsx) */
+:root.netto { --carattere: 'Segoe UI', system-ui, sans-serif; --spazio: 0px; }

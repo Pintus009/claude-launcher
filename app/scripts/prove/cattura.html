@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- L'interfaccia con il backend finto in un browser normale, per importarla in Figma. Con `npx vite --port 1420` acceso:
+     http://localhost:1420/scripts/prove/cattura.html?v={"line":"lilla","lim":"hot"}   (v = varianti di mock.js) -->
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Claude Launcher</title>
+    <script>window.__V = JSON.parse(new URLSearchParams(location.search).get('v') || '{}');</script>
+    <script src="./mock.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

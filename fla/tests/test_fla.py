@@ -1,0 +1,139 @@
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+from fakefla import Server, make_db
+
+FLA = [sys.executable, str(paths.HERE / "fla.py")]
+
+
+class FlaTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.db, self.cache, self.state, self.jobs = t / "freeapi.db", t / "cache", t / "state", t / "jobs"
+        self.server = Server(delay=1.0)
+        self.env = {**os.environ, "FREELLM_DB": str(self.db), "FREELLM_BASE": self.server.url,
+                    "FREELLM_STATE": str(self.state), "FLA_CACHE": str(self.cache), "FLA_JOBS": str(self.jobs)}
+
+    def tearDown(self):
+        self.server.close()
+        self.tmp.cleanup()
+
+    def fla(self, *args, ok=True):
+        r = subprocess.run(FLA + list(args), capture_output=True, env=self.env, timeout=120)
+        out = r.stdout.decode("utf-8")
+        if ok:
+            self.assertEqual(r.returncode, 0, out + r.stderr.decode("utf-8", "replace"))
+        return r.returncode, out
+
+    def poll(self):
+        r = subprocess.run([sys.executable, str(paths.HERE / "flapoll.py"), str(self.cache)], env=self.env, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return paths.read_json(self.cache / "fla.json")
+
+    def test_poller(self):
+        make_db(self.db, cooled=[("prov-a", "m-quota")], quota=[("prov-b", 1000, 250, "2030-01-01T00:00:00Z")],
+                errors=["Key 3 transport error"])
+        fla = self.poll()
+        self.assertTrue(fla["up"])
+        self.assertEqual((fla["active"], fla["total"]), (3, 4))  # niente custom (a pagamento) né piattaforme senza chiave
+        self.assertEqual(fla["cooled"], ["m-quota"])
+        prov = {p["platform"]: p for p in fla["providers"]}
+        self.assertEqual((prov["prov-b"]["remaining"], prov["prov-b"]["limit"]), (250, 1000))
+        self.assertEqual(prov["prov-a"]["active"], 1)
+        self.assertEqual(fla["errors"][0], "Key 3 transport error")
+
+    def test_poller_down(self):
+        make_db(self.db)
+        self.server.close()
+        self.env["FREELLM_BASE"] = "http://127.0.0.1:9"
+        self.assertFalse(self.poll()["up"])
+        self.server = Server()
+
+    def test_fallback_silent_and_result_file(self):
+        make_db(self.db)
+        _, out = self.fla("run", "codice", "scrivi una funzione")
+        self.assertRegex(out, r"^ok [0-9a-f]{4} ")
+        self.assertIn("m-ok", out)
+        self.assertIn("risultato di m-ok", out)
+        self.assertNotRegex(out.lower(), r"503|429|errore|down|quota")
+        self.assertLessEqual(len(out.strip().splitlines()), 2)
+        jid = out.split()[1]
+        text = (self.jobs / f"{jid}.md").read_text(encoding="utf-8")
+        self.assertIn("terza riga", text)
+        self.assertNotIn("[modello:", text)
+        self.assertEqual([c[0] for c in self.server.calls], ["m-down", "m-quota", "m-ok"])
+
+    def test_cooled_models_skipped(self):
+        make_db(self.db, cooled=[("prov-a", "m-down"), ("prov-a", "m-quota")])
+        self.poll()
+        self.fla("run", "review", "rivedi")
+        self.assertEqual([c[0] for c in self.server.calls], ["m-ok"])
+
+    def test_three_parallel_jobs(self):
+        make_db(self.db, cooled=[("prov-a", "m-down"), ("prov-a", "m-quota")])
+        self.poll()
+        t = time.perf_counter()
+        ids = []
+        for kind in ("codice", "riassunto", "doc"):
+            _, out = self.fla("run", kind, f"compito {kind}", "--bg")
+            m = re.match(r"job ([0-9a-f]{4}) avviato", out)
+            self.assertTrue(m, out)
+            ids.append(m.group(1))
+        _, out = self.fla("wait", *ids)
+        elapsed = time.perf_counter() - t
+        self.assertEqual(sum(l.startswith("ok ") for l in out.splitlines()), 3, out)
+        self.assertLess(elapsed, 3 * 1.0 + 4)  # in serie sarebbero almeno 3 s di risposta più 3 avvii
+        _, st = self.fla("status")
+        for jid in ids:
+            self.assertIn(jid, st)
+
+    def test_files_attached_and_fix_limit(self):
+        make_db(self.db, cooled=[("prov-a", "m-down"), ("prov-a", "m-quota")])
+        self.poll()
+        src = Path(self.tmp.name) / "mod.py"
+        src.write_text("def f():\n    return 42\n", encoding="utf-8")
+        _, out = self.fla("run", "review", "--file", str(src))
+        jid = out.split()[1]
+        self.assertIn("return 42", self.server.calls[-1][1])
+        self.assertEqual(self.fla("fix", jid, "--bg", ok=False)[0], 1)  # manca la correzione
+        for n in range(3):
+            _, out = self.fla("fix", jid, f"correzione {n}", *(["--bg"] if n == 1 else []))
+            if n == 1:
+                _, out = self.fla("wait", jid)
+                self.assertNotIn("--bg", self.server.calls[-1][1])
+            self.assertTrue(out.startswith(f"ok {jid}"), out)
+            self.assertIn(f"correzione {n}", self.server.calls[-1][1])
+            self.assertIn("risultato di", self.server.calls[-1][1])  # riceve l'output precedente
+        code, out = self.fla("fix", jid, "quarta", ok=False)
+        self.assertEqual(code, 3)
+        self.assertIn("3 correzioni", out)
+
+    def test_all_failed(self):
+        make_db(self.db, cooled=[("prov-b", "m-ok"), ("prov-b", "m-ok2")])
+        self.poll()
+        code, out = self.fla("run", "codice", "x", ok=False)
+        self.assertEqual(code, 2)
+        self.assertIn("fai tu", out)
+        # correggere un lavoro mai riuscito: riparte dal compito, con la nota
+        db = sqlite3.connect(self.db)
+        db.execute("DELETE FROM rate_limit_cooldowns")
+        db.commit()
+        db.close()
+        self.poll()
+        _, out = self.fla("fix", out.split()[1].rstrip(":"), "più breve")
+        self.assertTrue(out.startswith("ok"), out)
+        self.assertIn("più breve", self.server.calls[-1][1])
+
+
+if __name__ == "__main__":
+    unittest.main()

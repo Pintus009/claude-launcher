@@ -1,0 +1,23 @@
+# Repository del launcher: solo il codice. Restano fuori i dati personali (projects.json, launcher-ui.json,
+# STATE.md, NOTE.md), i vecchi script, backup, build, exe e le copie della documentazione di Anthropic.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/avvia-claude.ps1
+!/app/
+!/.gitattributes
+!/statusline/
+/statusline/cache/
+!/fla/
+/fla/jobs/
+/fla/riga/.claude-plugin/types/
+__pycache__/
+/app/screenshots/
+/app/src/wiki/docs/
+/app/nuovo/
+
+# mai chiavi o segreti
+*.key
+*.pem
+.env*

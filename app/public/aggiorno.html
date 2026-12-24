@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Claude Launcher</title>
+<!-- Finestra mostrata da update.rs prima che parta il setup. Senza script e senza il resto dell'app: deve vedersi anche se la pagina è rotta. Disegno: design/aggiornamenti-5.3.fig -->
+<style>
+  :root { color-scheme: light dark; --testo: light-dark(#191c1f, #eef1f3); --sfondo: light-dark(#fbfcfd, #23282c); }
+  * { box-sizing: border-box; margin: 0; }
+  body { height: 100vh; padding: 26px 28px 0; overflow: hidden; border: 1px solid light-dark(#d3dadd, #3d464d); background: var(--sfondo); color: var(--testo); font: 13px/18px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; cursor: default; user-select: none; }
+  h1 { font-size: 16px; line-height: 22px; font-weight: 600; }
+  p { margin-top: 2px; color: light-dark(#454f56, #b3bdc4); }
+  .linea { position: relative; height: 4px; margin-top: 27px; border-radius: 2px; background: light-dark(#e2e7ea, #30373d); }
+  .linea i { position: absolute; top: -5px; left: 0; width: 100%; animation: corsa 1.6s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+  .linea i::before { content: ''; display: block; width: 14px; height: 14px; border: 4px solid var(--testo); border-radius: 50%; background: var(--sfondo); }
+  @keyframes corsa { to { transform: translateX(calc(100% - 14px)); } }
+  @media (prefers-reduced-motion: reduce) { .linea i { animation: none; left: calc(50% - 7px); } }
+</style>
+</head>
+<body role="status">
+<h1>Aggiornamento in corso</h1>
+<p>Il launcher si riapre da solo tra poco.</p>
+<div class="linea" aria-hidden="true"><i></i></div>
+</body>
+</html>

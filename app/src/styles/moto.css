@@ -1,0 +1,271 @@
+/* Movimento. Scene disegnate in OpenPencil: design/animazioni-5.3.fig. Le misure (dove scorre che cosa) le prende lib/motion.ts.
+   Regola: niente dissolvenze. Le cose arrivano lungo la linea, frenano, girano come un tabellone o si aprono come porte.
+   Tutto parte solo con <html data-moto="si">: Impostazioni, Animazioni; di suo segue Windows. */
+:root {
+  --sposta: cubic-bezier(.77, 0, .175, 1);
+  --frena: cubic-bezier(.16, 1, .3, 1);
+  --esce: cubic-bezier(.6, 0, .9, .4);
+  /* GENTLE_SPRING, come la esporta OpenPencil: tocca la meta a un terzo della durata */
+  --molla: linear(0, .029, .101, .198, .308, .42, .528, .627, .714, .789, .852, .902, .942, .972, .995, 1.01, 1.02, 1.026, 1.028, 1.028, 1.027, 1.024, 1.021, 1.018, 1.015, 1.012, 1.01, 1.007, 1.005, 1.004, 1.002, 1.001, 1, 1, 1, .999, .999, .999, .999, .999, 1);
+  interpolate-size: allow-keywords;
+}
+/* posto nella fila, per gli sfalsamenti: solo mentre serve, perché ogni riga con un valore suo rallenta i ricalcoli */
+@property --i { syntax: '<number>'; inherits: true; initial-value: 0; }
+:is([data-scena=attesa], [data-scena=apertura]) .proj, .line.entra > .stop { --i: calc(sibling-index() - 1); }
+
+/* sipario: scopre ciò che c'è sotto senza ritagliarlo, così si può già cliccare */
+.set-g, .opts > .pick, .line.entra, [role=tabpanel][data-verso] { position: relative; }
+.set-g::after, .opts > .pick::after, .line.entra::after, [role=tabpanel][data-verso]::after { content: ''; position: absolute; z-index: 2; inset: 0 0 0 -8px; background: var(--sfondo); transform-origin: 100% 50%; scale: 0 1; pointer-events: none; }
+.set-g::after { right: -16px; } /* i pulsanti senza fondo sporgono a destra */
+.opts > fieldset.pick::after { top: -22px; } /* la scritta di un fieldset sta sopra il suo riquadro */
+.opts > .pick::after { bottom: -8px; }
+@keyframes sipario { from { scale: 1 1; } }
+@keyframes avanza { from { translate: -12px 0; } }
+
+/* ---------- fascia: il treno, la sigla, il tabellone ---------- */
+.band { position: relative; overflow: clip; }
+.band > :not(.treno) { position: relative; }
+/* davanti il treno, dietro la coda del colore di prima che esce con lui */
+.treno { position: absolute; top: 0; bottom: 0; left: 0; width: calc(100% + 200px); pointer-events: none; }
+.treno::before { content: ''; position: absolute; inset: 0 0 0 150px; background: var(--prima); }
+.treno > i { position: absolute; inset: 0 auto 0 0; width: 190px; border-radius: 0 22px 6px 0; background: var(--linea); }
+.treno > i::before { content: ''; position: absolute; left: 26px; top: 13px; width: 26px; height: 14px; border-radius: 3px; background: var(--fascia); box-shadow: 36px 0 var(--fascia), 72px 0 var(--fascia); }
+.treno > i::after { content: ''; position: absolute; right: 16px; top: 13px; width: 34px; height: 14px; border-radius: 3px 12px 3px 3px; background: var(--fascia); }
+.band-code { animation: gira-su .6s var(--molla) .06s backwards; }
+@keyframes gira-su { from { scale: 1 0; } }
+
+/* tabellone: la copia che gira la disegna il CSS, il testo vero resta sotto, trasparente */
+[data-gira] { position: relative; overflow: visible clip; color: transparent !important; }
+.tab-r, .tab-r > i { position: absolute; top: 0; font-style: normal; white-space: pre; }
+.tab-r { inset: 0; pointer-events: none; }
+.tab-r > i::before { content: attr(data-c); }
+.gira { display: inline-block; }
+
+/* ---------- la scelta che scorre ---------- */
+.projs-w, .side-foot, .seg, .tabs { position: relative; isolation: isolate; }
+.pill { position: absolute; z-index: -1; pointer-events: none; border-radius: var(--r-comando); transition: left .3s var(--svelto), right .3s var(--svelto), top .3s var(--svelto), bottom .3s var(--svelto), background-color .3s; }
+.pill[data-verso=avanti] { transition-duration: .4s, .2s, .4s, .24s, .3s; }
+.pill[data-verso=indietro] { transition-duration: .2s, .4s, .24s, .4s, .3s; }
+.seg .pill { border-radius: var(--r-sigla); background: var(--testo); }
+.seg label, .seg button { transition: color .16s .04s; }
+.tabs .pill { border-radius: 0; background: light-dark(color-mix(in oklab, var(--azione) 78%, #000), color-mix(in oklab, var(--azione) 72%, #fff)); clip-path: inset(calc(100% - 3px) 0 0 0); }
+.tabs button { transition: color .16s; }
+.side-foot .pill { background: var(--lato-scelta); }
+
+/* sforzo: il treno percorre la linea e accende le fermate che passa */
+.stops-f, .stops-t { position: absolute; pointer-events: none; }
+.stops-f { top: 5px; left: calc(50% / var(--n)); height: 6px; width: calc(100% * var(--x) / var(--n)); background: var(--tratto); transition: width .34s var(--sposta); }
+.stops-t { z-index: 1; top: 0; height: 16px; left: calc(100% * (var(--x) + .5) / var(--n) - 8px); right: calc(100% - 100% * (var(--x) + .5) / var(--n) - 8px); border-radius: 8px; border: 3px solid var(--testo); background: var(--linea); transition: left .4s var(--sposta), right .28s var(--sposta); }
+.stops[data-verso=indietro] .stops-t { transition-duration: .28s, .4s; }
+.stops i { transition: border-color .1s, background-color .1s; transition-delay: calc(var(--d, 0) * 55ms + 40ms); }
+:root[data-moto=si] .stops label.on i { animation: fermata .45s var(--molla) calc(var(--d, 0) * 55ms + 40ms) backwards; }
+@keyframes fermata { from { scale: .6; } }
+
+/* interruttore: il pomello si allunga e il fondo si riempie da lui */
+.switch-t { overflow: clip; }
+.switch-t::before { content: ''; position: absolute; inset: -1.5px; background: var(--testo); clip-path: circle(0 at 10px 50%); transition: clip-path .26s var(--svelto); }
+.switch input:checked + .switch-t::before { clip-path: circle(40px at 24px 50%); }
+.switch-t::after { transition: left .3s var(--svelto), right .3s var(--svelto), background-color .14s; }
+.switch input:checked + .switch-t::after { transition-duration: .34s, .18s, .14s; }
+.switch input:not(:checked) + .switch-t::after { transition-duration: .18s, .34s, .14s; }
+@media (hover: hover) { .switch:active input:not(:checked, :disabled) + .switch-t::after { right: 12px; } .switch:active input:checked + .switch-t::after { left: 12px; } }
+
+/* ---------- pulsanti e icone ---------- */
+.btn { transition: background-color .12s, scale .16s var(--svelto); }
+.icon-btn, .seg label, .tabs button, .menu-sw button { transition: background-color .12s, color .16s, scale .16s var(--svelto); }
+.btn:not([aria-disabled=true]):active, .icon-btn:active { scale: .97; }
+.go-new, .go-last { position: relative; overflow: clip; }
+.go-in { min-width: 0; display: flex; align-items: center; gap: 10px; }
+:root[data-moto=si] .go-in { animation: sale .34s var(--svelto) backwards; }
+@keyframes sale { from { translate: 0 40px; } }
+.binario { position: absolute; left: 0; bottom: 0; width: 120px; height: 4px; background: currentColor; pointer-events: none; }
+.anello { position: absolute; inset: -3px; box-sizing: border-box; border: 3px solid var(--tratto); border-radius: 50%; pointer-events: none; }
+/* mentre lavora: il treno fa la spola lungo il bordo del pulsante */
+.btn.lavora { position: relative; overflow: clip; }
+.btn.lavora::after { content: ''; position: absolute; left: 0; bottom: 0; width: 34%; height: 3px; background: currentColor; animation: spola 1.5s var(--sposta) infinite alternate; }
+@keyframes spola { to { translate: 194% 0; } }
+
+.btn-ico > *, .icon-btn > span > *, .search-ico > * { transition: translate .3s var(--molla), rotate .5s var(--molla), scale .3s var(--molla); }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover .i-piu { rotate: 90deg; }
+  .btn:hover .i-ruota { rotate: 60deg; }
+  .btn:hover .i-domanda { rotate: 14deg; }
+  .btn:hover .i-storia { rotate: -45deg; }
+  .btn:hover .i-parte { translate: 3px 0; }
+  .btn:hover .i-finestra { translate: 0 -2px; scale: 1.08; }
+  .icon-btn:hover .i-cartella { rotate: -7deg; translate: 0 -2px; }
+  .icon-btn:hover .i-codice { scale: 1.18 1; }
+  .icon-btn:hover .i-chiudi, .search-x:hover > svg { rotate: 90deg; }
+  .icon-btn:hover .i-altro { scale: 1.2; }
+  .cat-h:hover .chev, summary:hover .chev { translate: 0 2px; }
+  .stop:hover .stop-i { scale: 1.2; }
+  .menu > button:hover:not(:disabled) .menu-i { translate: 3px 0; }
+  .menu-sw button:hover { scale: 1.12; }
+}
+.search-x > svg { transition: rotate .4s var(--molla); }
+.search:focus-within .search-ico > * { rotate: -12deg; scale: 1.08; }
+.search.cerca .search-ico > * { animation: cerca .9s linear infinite; }
+@keyframes cerca { 0%, 100% { translate: 0 -3px; } 25% { translate: 3px 0; } 50% { translate: 0 3px; } 75% { translate: -3px 0; } }
+.search-x { animation: sosta .4s var(--molla); }
+@keyframes sosta { from { scale: .5; } }
+.chev { transition: rotate .45s var(--molla), translate .2s var(--svelto); }
+.menu-i { transition: translate .2s var(--svelto); }
+.field { transition: border-color .12s; }
+.field[aria-invalid=true] { animation: frenata .34s ease-out; }
+@keyframes frenata { 20% { translate: 7px 0; } 42% { translate: -5px 0; } 64% { translate: 3px 0; } 84% { translate: -1px 0; } }
+.fld-err { animation: scopri .26s var(--svelto); }
+
+/* ---------- barra dei progetti ---------- */
+.side-grip::after { transition: scale .24s var(--svelto), background-color .12s; scale: 1 .2; }
+.side-grip:is(:hover, :focus-visible, :active)::after { scale: 1; }
+.largh .side { transition: width .28s var(--svelto); }
+.largh .band { transition: padding .28s var(--svelto); }
+.proj-when { transition: translate .18s var(--svelto); }
+.proj-more { transition: translate .22s var(--molla), opacity .06s; translate: 10px 0; }
+.proj:hover .proj-more, .proj:focus-within .proj-more { translate: 0 0; }
+
+/* chi attraversa l'elenco passa davanti */
+.proj[data-passa] { z-index: 1; background: var(--lato); }
+.proj.sel[data-passa] { background: var(--fascia); }
+
+/* il treno sotto la sigla: corre, si ferma, riparte */
+.live-btn .plate::before { content: ''; position: absolute; left: 0; bottom: -5px; width: 28px; height: 3px; border-radius: 1px; background: var(--testo); opacity: 0; }
+.live-btn.busy .plate::before { opacity: .28; }
+.live-btn.busy .plate::after { animation: treno 3s var(--sposta) infinite; }
+/* solo translate e scale: gira all'infinito e non deve svegliare la pagina */
+@keyframes treno { 0%, 8% { translate: 0 0; scale: 1 1; } 22% { translate: 8.5px 0; scale: 1.7 1; } 36%, 50% { translate: 18px 0; scale: 1 1; } 64% { translate: 9.5px 0; scale: 1.7 1; } 78%, 100% { translate: 0 0; scale: 1 1; } }
+/* ti aspetta: la campana suona una volta */
+.live-btn.waiting .plate { animation: campana .8s ease-in-out .15s; }
+@keyframes campana { 15% { rotate: -13deg; } 35% { rotate: 10deg; } 55% { rotate: -6deg; } 75% { rotate: 3deg; } }
+/* ha finito: il treno riempie la banchina e se ne va */
+.live-btn.idle .plate::after { content: ''; position: absolute; left: 0; bottom: -5px; width: 28px; height: 3px; border-radius: 1px; background: var(--testo); clip-path: inset(0 100% 0 0); animation: capolinea 1.1s var(--sposta); }
+@keyframes capolinea { 0% { clip-path: inset(0 100% 0 0); } 40%, 60% { clip-path: inset(0); } 100% { clip-path: inset(0 0 0 100%); } }
+
+/* ---------- avvio ---------- */
+.info > .path { animation: scopri .42s var(--svelto) backwards; }
+@keyframes scopri { from { clip-path: inset(0 100% 0 0); translate: -12px 0; } to { clip-path: inset(0 0 0 0); } }
+.lim-bar i, .cat-bar i { transform-origin: 0 50%; transition: scale .7s var(--frena), background-color .3s; }
+.limits.prima .lim-bar i { animation: riempi .9s var(--frena) .25s backwards; }
+.cat-bar i { animation: riempi .6s var(--frena) backwards; }
+@keyframes riempi { from { scale: 0 1; } }
+.hint > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+:root[data-moto=si] .hint > span { animation: riga .2s var(--svelto); }
+@keyframes riga { from { translate: 0 20px; } }
+
+/* ---------- sessioni: la linea si traccia, le fermate si accendono ---------- */
+.line.entra::after { transform-origin: 50% 100%; scale: 1 0; animation: sipario .42s cubic-bezier(.35, .25, .2, 1) backwards; }
+.line.entra > .stop > .stop-i { animation: fermata-su .55s var(--molla) calc(min(var(--i), 14) * 28ms + 60ms) backwards; }
+@keyframes fermata-su { from { scale: .01; } }
+.line.entra > .stop > .stop-t { animation: dalla-linea .46s var(--svelto) calc(min(var(--i), 14) * 28ms + 70ms) backwards; }
+@keyframes dalla-linea { from { translate: -26px 0; clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.stop-i { transition: height .3s var(--svelto), margin .3s var(--svelto), border-radius .3s, border-color .2s, background-color .2s, scale .3s var(--molla); }
+.stop::after { transition: background-color .12s; }
+.stop .btn { transition: background-color .12s, color .12s, scale .16s var(--svelto); }
+.stop::before { transition: background-color .3s; }
+.stop.busy .stop-i { animation: corsa 2.6s var(--sposta) infinite; }
+/* comincia e finisce al suo posto: niente scatti quando la sessione si mette a lavorare */
+@keyframes corsa { 0%, 100% { translate: 0 0; } 22%, 34% { translate: 0 -6px; } 66%, 78% { translate: 0 6px; } }
+.stop.waiting .stop-i { animation: sosta .6s var(--molla); }
+.found { animation: riga-giu .28s var(--svelto); }
+@keyframes riga-giu { from { clip-path: inset(0 0 100% 0); translate: 0 -14px; } to { clip-path: inset(0 0 0 0); } }
+
+/* ---------- schede ---------- */
+/* il pannello arriva dal lato della sua scheda */
+[role=tabpanel][data-verso=destra] { animation: da-destra .36s var(--frena); }
+[role=tabpanel][data-verso=sinistra] { animation: da-sinistra .36s var(--frena); }
+[role=tabpanel][data-verso]::after { animation: sipario .36s var(--frena); }
+[role=tabpanel][data-verso=destra]::after { transform-origin: 0 50%; }
+@keyframes da-destra { from { translate: 56px 0; } }
+@keyframes da-sinistra { from { translate: -56px 0; } }
+
+/* ---------- colonne, impostazioni, guida: si scoprono da sinistra, dietro al treno ---------- */
+.service.wide > .svc { animation: scopri .5s var(--svelto) .16s backwards; }
+.service.wide > .svc + .svc { animation-delay: .22s; }
+.guide > section, .empty > :not(.btn) { animation: scopri .5s var(--svelto) calc(min(sibling-index(), 8) * 45ms) backwards; }
+.empty > .btn { animation: arriva .6s var(--frena) backwards; }
+.set-g { animation: avanza .5s var(--svelto) calc(min(sibling-index(), 8) * 45ms) backwards; }
+.set-g::after { animation: sipario .5s var(--svelto) calc(min(var(--g), 8) * 45ms) backwards; }
+@property --g { syntax: '<number>'; inherits: true; initial-value: 0; }
+.set-g, .opts > .pick { --g: sibling-index(); }
+.set-hidden::details-content, details.svc-line::details-content { height: 0; overflow: clip; transition: height .28s var(--svelto), content-visibility .28s allow-discrete; }
+.set-hidden[open]::details-content, details.svc-line[open]::details-content { height: auto; }
+
+/* ---------- voci e pesi: la riga tolta si barra ---------- */
+.ld-w > span { background: linear-gradient(currentColor, currentColor) 0 52% / 0 1.5px no-repeat; transition: background-size .28s var(--svelto); }
+.ld.off .ld-w > span { background-size: 100% 1.5px; }
+.ld-t { transition: color .2s; }
+
+/* ---------- menu: si srotola dal suo punto ---------- */
+.menu { clip-path: inset(0 0 100% 0 round 8px); transition: clip-path .13s var(--sposta), display .13s allow-discrete, overlay .13s allow-discrete; }
+.menu[data-su] { clip-path: inset(100% 0 0 0 round 8px); }
+.menu:popover-open { clip-path: inset(-40px -40px -40px -40px round 8px); transition-duration: .24s; transition-timing-function: var(--svelto); }
+@starting-style { .menu:popover-open { clip-path: inset(0 0 100% 0 round 8px); } .menu[data-su]:popover-open { clip-path: inset(100% 0 0 0 round 8px); } }
+.menu { animation: senza-barre .4s; }
+@keyframes senza-barre { from, to { overflow: clip; } }
+.menu > * { animation: scende .3s var(--svelto) backwards; }
+@keyframes scende { from { translate: 0 calc(-10px * sibling-index()); } }
+.menu[data-su] > * { animation-name: risale; }
+@keyframes risale { from { translate: 0 30px; } }
+.menu-sw button { animation: campione .45s var(--molla) calc(sibling-index() * 14ms) backwards; }
+@keyframes campione { from { scale: .6; translate: -12px 0; } }
+.menu-sw [aria-checked=true]::after { animation: sosta .4s var(--molla) .2s backwards; }
+.select::picker(select) { clip-path: inset(0 0 100% 0 round 8px); transition: clip-path .13s var(--sposta), display .13s allow-discrete, overlay .13s allow-discrete; }
+.select:open::picker(select) { clip-path: inset(-40px -40px -40px -40px round 8px); transition-duration: .24s; transition-timing-function: var(--svelto); }
+@starting-style { .select:open::picker(select) { clip-path: inset(0 0 100% 0 round 8px); } }
+.select::picker-icon { transition: rotate .4s var(--molla); }
+.select:open::picker-icon { rotate: 180deg; }
+
+/* ---------- finestre: porte che si aprono, e si richiudono uscendo ---------- */
+.modal { overflow-x: hidden; clip-path: inset(-60px 50% -60px 50%); transition: clip-path .18s var(--sposta), display .18s allow-discrete, overlay .18s allow-discrete; }
+.modal[open] { clip-path: inset(-60px -60px -60px -60px); transition: none; }
+.modal::before, .modal::after { content: ''; position: absolute; z-index: 3; top: 0; bottom: 0; width: 50%; background: var(--fascia); clip-path: inset(0 100% 0 0); pointer-events: none; }
+.modal::before { left: 0; border-right: 6px solid var(--tratto); }
+.modal::after { right: 0; border-left: 6px solid var(--tratto); clip-path: inset(0 0 0 100%); }
+.modal[open]::before { animation: porta-s .42s var(--sposta); }
+.modal[open]::after { animation: porta-d .42s var(--sposta); }
+/* si sposta l'anta e si taglia ciò che esce, così la finestra non ha niente da far scorrere */
+@keyframes porta-s { from { translate: 0 0; clip-path: inset(0); } to { translate: -100% 0; clip-path: inset(0 0 0 100%); } }
+@keyframes porta-d { from { translate: 0 0; clip-path: inset(0); } to { translate: 100% 0; clip-path: inset(0 100% 0 0); } }
+.modal::backdrop { background: rgb(0 0 0 / 0); transition: background-color .18s, display .18s allow-discrete, overlay .18s allow-discrete; }
+.modal[open]::backdrop { background: rgb(0 0 0 / .5); }
+@starting-style { .modal[open]::backdrop { background: rgb(0 0 0 / 0); } }
+
+/* ---------- avvisi: arrivano da destra e frenano; la linea sotto dice quanto restano ---------- */
+.toast { position: relative; overflow: clip; }
+.toast-i > * { animation: ruota-dentro .8s var(--molla) .08s backwards; }
+@keyframes ruota-dentro { from { rotate: -140deg; } }
+.toast.conta::after { content: ''; position: absolute; inset: auto 0 0 0; height: 3px; background: color-mix(in oklab, currentColor 55%, transparent); transform-origin: 0 50%; animation: scorre 3.5s linear forwards; }
+@keyframes scorre { to { scale: 0 1; } }
+
+/* ---------- attesa: un treno tra tre fermate ---------- */
+.wait i { position: relative; flex: none; width: 39px; height: 7px; border: 0; border-radius: 0; animation: none; background: radial-gradient(circle at center, var(--sfondo) 0 1.4px, var(--bordo-campo) 1.9px 3.2px, transparent 3.7px) 0 0 / 7px 7px no-repeat, radial-gradient(circle at center, var(--sfondo) 0 1.4px, var(--bordo-campo) 1.9px 3.2px, transparent 3.7px) 16px 0 / 7px 7px no-repeat, radial-gradient(circle at center, var(--sfondo) 0 1.4px, var(--bordo-campo) 1.9px 3.2px, transparent 3.7px) 32px 0 / 7px 7px no-repeat, linear-gradient(var(--bordo-campo), var(--bordo-campo)) 3px 2.5px / 33px 2px no-repeat; }
+.wait i::after { content: ''; position: absolute; top: 0; left: 0; width: 9px; height: 7px; border-radius: 4px; background: var(--testo); animation: linea-corta 1.7s var(--sposta) infinite; }
+@keyframes linea-corta { 0%, 4%, 98%, 100% { translate: 0 0; } 24%, 28%, 74%, 78% { translate: 15px 0; } 48%, 54% { translate: 30px 0; } }
+
+/* ---------- apertura del launcher: la prima scena, una volta sola ---------- */
+[data-scena=attesa] *, [data-scena=attesa] *::before, [data-scena=attesa] *::after { animation-play-state: paused !important; }
+:is([data-scena=attesa], [data-scena=apertura]) .proj .plate { animation: gira-su .6s var(--molla) calc(min(var(--i), 18) * 26ms + 160ms) backwards; }
+:is([data-scena=attesa], [data-scena=apertura]) .proj :is(.ellipsis, .proj-when, .proj-pin) { animation: scopri .4s var(--svelto) calc(min(var(--i), 18) * 26ms + 220ms) backwards; }
+:is([data-scena=attesa], [data-scena=apertura]) .go > .btn { animation: arriva .6s var(--frena) backwards; }
+:is([data-scena=attesa], [data-scena=apertura]) .go > .btn + .btn { animation-delay: .06s; }
+:is([data-scena=attesa], [data-scena=apertura]) .opts > .pick::after { animation: sipario .5s var(--svelto) calc(var(--g) * 40ms + 60ms) backwards; }
+/* i pulsanti si premono già mentre arrivano: niente ritagli, solo strada */
+@keyframes arriva { from { translate: -640px 0; } }
+
+/* ---------- da tastiera, ed evitando il movimento ---------- */
+:root[data-da=tasti] :is(.menu, .modal), :root[data-da=tasti] .modal::backdrop, .select:focus-visible::picker(select) { transition-duration: 0s; }
+.menu[data-tasti] :is(*, .menu-sw button), .modal[data-tasti]::before, .modal[data-tasti]::after { animation: none; }
+:root[data-moto=no] *, :root[data-moto=no] *::before, :root[data-moto=no] *::after, :root[data-moto=no] *::backdrop { transition: none !important; animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
+:root[data-moto=no] .select::picker(select), :root[data-moto=no] .select::picker-icon, :root[data-moto=no] ::details-content { transition: none !important; }
+:root[data-moto=no] :is(.stop.busy .stop-i, .search.cerca .search-ico > *), :root[data-moto=no] .live-btn .plate::after, :root[data-moto=no] .wait i::after, :root[data-moto=no] .btn.lavora::after { animation: none !important; }
+:root[data-moto=no] .toast.conta::after { display: none; }
+
+/* contrasto elevato di Windows: i colori li sceglie il sistema */
+@media (forced-colors: active) {
+  .stops-f { background: CanvasText; }
+  .stops-t { border-color: CanvasText; background: Highlight; }
+  .switch-t::before { background: Highlight; forced-color-adjust: none; }
+  .wait i { border-bottom: 2px solid CanvasText; }
+  .wait i::after, .btn.lavora::after, .binario { background: CanvasText; forced-color-adjust: none; }
+  .proj.sel[data-passa] { background: Highlight; }
+}

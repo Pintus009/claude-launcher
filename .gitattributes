@@ -1,0 +1,7 @@
+# finiscono nel pacchetto o in Git Bash così come sono
+*.py text eol=lf
+*.mjs text eol=lf
+fla/*.js text eol=lf
+fla/freellm/*.js text eol=lf
+fla/comandi/fla text eol=lf
+fla/comandi/fla.cmd text eol=crlf

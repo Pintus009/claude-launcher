@@ -1,0 +1,24 @@
+[package]
+name = "claude-launcher"
+version = "5.3.0"
+license = "MIT"
+description = "Unofficial launcher for Claude Code projects and sessions"
+edition = "2021"
+
+[lib]
+name = "claude_launcher_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
+
+[profile.release]
+opt-level = "s"
+lto = true

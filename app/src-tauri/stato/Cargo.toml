@@ -1,0 +1,19 @@
+[package]
+name = "claude-stato"
+version = "5.3.0"
+license = "MIT"
+description = "Status line for Claude Code, bundled with Claude Launcher"
+edition = "2021"
+
+# progetto a sé: lo compila build.rs e il launcher lo include nel suo exe
+[workspace]
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha1_smol = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
