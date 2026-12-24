@@ -39,10 +39,23 @@ if (-not $exe -and $roots) { $exe = Get-ChildItem $roots -Recurse -Filter claude
 if (-not $exe) { $exe = Get-Item (Join-Path $env:USERPROFILE '.local\bin\claude.exe') -ErrorAction SilentlyContinue }
 # Altre installazioni (es. WinGet): il primo claude.exe nel PATH.
 if (-not $exe) { $c = Get-Command claude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $exe = Get-Item $c.Source } }
+# Installato con npm, pnpm o yarn: nel PATH c'e' solo claude.cmd, che dice dov'e' il pacchetto (quello di yarn ne chiama un altro).
+# Il file in bin puo' essere un segnaposto di poche righe: quello vero supera 1 MB. fnm mette Node nel PATH solo dentro i terminali.
+if (-not $exe) {
+    $shim = { param($cmd, $end) if (Test-Path -LiteralPath $cmd) { [regex]::Matches((Get-Content -LiteralPath $cmd -Raw), '"(?:%~dp0|%dp0%)[\\/]?([^"]*?[\\/]' + $end + ')(?=[\\/"])') | ForEach-Object { Join-Path (Split-Path $cmd) $_.Groups[1].Value } } }
+    $cmds = @(Get-Command claude.cmd -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    $cmds += @($cmds | ForEach-Object { & $shim $_ 'claude\.cmd' })
+    $pkgs = @($cmds | ForEach-Object { & $shim $_ 'claude-code' })
+    $pkgs += @((Join-Path $env:APPDATA 'npm'), $(if ($env:FNM_DIR) { "$env:FNM_DIR\aliases\default" }), "$env:APPDATA\fnm\aliases\default", "$env:USERPROFILE\.fnm\aliases\default") |
+        Where-Object { $_ } | ForEach-Object { "$_\node_modules\@anthropic-ai\claude-code" }
+    $exe = $pkgs | ForEach-Object { $p = $_; "$p\bin\claude.exe"
+        foreach ($a in 'x64', 'arm64') { "$p\node_modules\@anthropic-ai\claude-code-win32-$a\claude.exe"; "$p-win32-$a\claude.exe" } } |
+        ForEach-Object { Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue } | Where-Object Length -gt 1MB | Select-Object -First 1
+}
 if (-not $exe) {
     Write-Host (T 'Claude Code not found.' 'Claude Code non trovato.') -ForegroundColor Red
     Write-Host (T 'Install it from PowerShell:  irm https://claude.ai/install.ps1 | iex' 'Installalo da PowerShell:  irm https://claude.ai/install.ps1 | iex')
-    Write-Host (T 'Installed it with npm? Run "claude install" once.' 'Installato con npm? Esegui una volta "claude install".')
+    Write-Host (T 'Installed it with npm? Update it, or run "claude install" once.' 'Installato con npm? Aggiornalo, oppure esegui una volta "claude install".')
     if ($roots) { Write-Host "$(T 'Searched' 'Cercato in'): $($roots -join ', ')" -ForegroundColor DarkGray }
     Read-Host (T 'Press Enter to close' 'Premi Invio per chiudere'); exit 1
 }

@@ -220,6 +220,13 @@ export default function App() {
     window.addEventListener('focus', h);
     return () => window.removeEventListener('focus', h);
   }, [loadSums]);
+  // finché manca, Claude Code si può installare o aggiornare anche da fuori: tornando qui si guarda di nuovo
+  useEffect(() => {
+    if (!claude || claude.exe) return;
+    const h = () => { api.claudeInfo().then((i) => { if (i.exe || i.npm !== claude.npm) setClaude(i); }, () => {}); };
+    window.addEventListener('focus', h);
+    return () => window.removeEventListener('focus', h);
+  }, [claude]);
 
   if (fatal) {
     return (

@@ -44,6 +44,15 @@ class HookTest(unittest.TestCase):
         self.quota(30)
         self.assertEqual(self.hook("che ore sono?"), "")
 
+    def test_quota_with_a_wrong_windows_clock(self):
+        self.quota(95)
+        up = subprocess.run([shutil.which("node"), "-p", "Date.now() / 1000 - os.uptime()"], capture_output=True, text=True)
+        boot = float(up.stdout)
+        paths.write_json(self.cache / "clock.json", {"ahead": -7200, "boot": boot})  # indietro di 2 ore: la finestra è già finita
+        self.assertEqual(self.hook("che ore sono?"), "")
+        paths.write_json(self.cache / "clock.json", {"ahead": -7200, "boot": boot - 7200})  # poi corretto: la misura non vale più
+        self.assert_short(self.hook("che ore sono?"))
+
     def test_quota_of_the_account_in_use(self):
         self.quota(95)
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.cache / "altro")

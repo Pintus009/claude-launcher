@@ -26,7 +26,12 @@ try {
     let quota = null;
     try {
       const snap = JSON.parse(fs.readFileSync(path.join(CACHE, USAGE), 'utf8'));
-      const now = Date.now() / 1000;
+      let now = Date.now() / 1000;
+      // orologio di Windows avanti o indietro, misurato dal launcher (orologio.rs): le quote finiscono a un'ora del server
+      try {
+        const c = JSON.parse(fs.readFileSync(path.join(CACHE, 'clock.json'), 'utf8'));
+        if (Math.abs(now - require('os').uptime() - c.boot) < 60) now -= c.ahead || 0;
+      } catch {}
       for (const [key, label, limit] of [['five_hour', '5h', 85], ['seven_day', 'sett', 90]]) {
         const w = snap.rate_limits?.[key];
         if (w && w.used_percentage >= limit && (w.resets_at == null || w.resets_at > now)) { quota = `quota ${label} ${Math.round(w.used_percentage)}%`; break; }

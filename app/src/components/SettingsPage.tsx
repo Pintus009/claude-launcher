@@ -227,7 +227,7 @@ export function SettingsPage() {
       <Updates />
 
       <Group title="Claude Code">
-        <Item title="Versione" desc={claude ? (claude.exe ? claude.version ?? 'sconosciuta' : 'Non è installato su questo PC.') : 'Lettura…'}>
+        <Item title="Versione" desc={claude ? (claude.exe ? claude.version ?? 'sconosciuta' : claude.npm ? 'La copia installata con npm è troppo vecchia o incompleta.' : 'Non è installato su questo PC.') : 'Lettura…'}>
           {() => claude && !claude.exe && <Btn kind="primary" className={installing ? 'lavora' : ''} disabled={installing} onClick={() => void install()}>{installing ? 'Installazione…' : 'Installa Claude Code'}</Btn>}
         </Item>
         <Item title="Prepara questo PC" desc="Installa Git, Node.js, FreeLLMAPI, gli strumenti di design e il resto. Mostra che cosa c'è già.">

@@ -18,7 +18,7 @@ Because the exe isn't signed, Windows may show "Windows protected your PC". Clic
   ```powershell
   irm https://claude.ai/install.ps1 | iex
   ```
-  If you installed it with npm, run `claude install` once. Then sign in from the launcher (**Sign in**) or with `claude auth login`.
+  An up-to-date npm, pnpm or yarn install works too. Then sign in from the launcher (**Sign in**) or with `claude auth login`.
 - Optional, also installed by **Set up this PC**: Windows Terminal (without it, sessions open in a PowerShell window), Git, Node.js, Python and VS Code.
 
 ## Features

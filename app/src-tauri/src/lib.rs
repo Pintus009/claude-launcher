@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
 mod barra;
+mod orologio;
 mod prepara;
 mod update;
 
@@ -359,7 +360,7 @@ fn sync_db() -> Result<Value, String> {
             known.push(k);
         }
     }
-    // la cartella dei progetti stessa, in cima; altrove compare dopo il primo progetto
+    // la cartella dei progetti stessa, in cima; altrove compare quando c'è (primo progetto, o «Apri» in Impostazioni)
     if b.is_dir() && !known.contains(&bl) && !hid.contains(&bl) {
         let name = b.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         projects.insert(0, newp(format!("{name} (base)"), b.to_string_lossy().to_string()));
@@ -1461,11 +1462,20 @@ fn open_code(path: String) -> Result<(), String> {
     let code = in_path("code.cmd").ok_or("VS Code non trovato: serve il comando «code» nel PATH")?;
     hidden_cmd(&code.to_string_lossy()).arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
+/// La cartella dei progetti di partenza nasce col primo progetto: aprendola prima, si crea. Una scelta dall'utente e sparita no:
+/// può essere su un disco staccato, o rinominata.
+fn ready_dir(p: &Path, settings: &Value) -> Result<(), String> {
+    if p.exists() {
+        return Ok(());
+    }
+    if norm(&p.to_string_lossy()) == norm(&base_from(&Value::Null).to_string_lossy()) && base_from(settings) == base_from(&Value::Null) {
+        return fs::create_dir_all(p).map_err(|e| format!("Cartella non creata: {e}"));
+    }
+    Err(format!("La cartella non c'è: {}", p.display()))
+}
 #[tauri::command]
 fn open_dir(path: String) -> Result<(), String> {
-    if !Path::new(&path).exists() {
-        return Err(format!("La cartella non c'è: {path}"));
-    }
+    ready_dir(Path::new(&path), &load_db_raw()["settings"])?;
     let mut c = Command::new("explorer.exe");
     // sempre tra virgolette: explorer divide gli argomenti alle virgole
     #[cfg(windows)]
@@ -1669,7 +1679,8 @@ fn claude_info_now() -> Value {
             let v = exec(&p.to_string_lossy(), &["--version"]).and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from));
             json!({ "exe": p, "version": v })
         }
-        Err(_) => json!({ "exe": null, "version": null }),
+        // npm: una copia c'è, ma è di prima che Claude Code diventasse un programma a sé (o è rimasta a metà)
+        Err(_) => json!({ "exe": null, "version": null, "npm": npm_roots().iter().any(|r| r.join("package.json").is_file()) }),
     }
 }
 #[tauri::command]
@@ -1714,7 +1725,58 @@ fn claude_exe() -> Result<PathBuf, String> {
     }
     g.as_ref().and_then(|(_, _, p)| p.clone()).ok_or_else(|| "Claude Code non trovato. Installalo da PowerShell: irm https://claude.ai/install.ps1 | iex".to_string())
 }
-/// Le copie di Claude Code con la loro data: app desktop (la più recente per prima), installazione nativa, PATH.
+/// Le cartelle del pacchetto @anthropic-ai/claude-code installato con npm, pnpm o yarn. Nel PATH c'è solo claude.cmd, che dice
+/// dov'è. %APPDATA%\npm si guarda sempre, perché appena installato Node il PATH del launcher è ancora quello di prima; e così la
+/// versione predefinita di fnm, che mette Node nel PATH solo dentro i terminali.
+fn npm_roots() -> Vec<PathBuf> {
+    let pkg = |d: &Path| d.join("node_modules").join("@anthropic-ai").join("claude-code");
+    let mut v = vec![];
+    for d in std::env::var_os("PATH").iter().flat_map(std::env::split_paths) {
+        if let Some(t) = read_text_file(&d.join("claude.cmd")) {
+            v.extend(npm_root_in(&t, &d));
+        }
+    }
+    let data = PathBuf::from(std::env::var("APPDATA").unwrap_or_default());
+    v.push(pkg(&data.join("npm")));
+    let fnm = std::env::var_os("FNM_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
+    v.extend(fnm.into_iter().chain([data.join("fnm"), home().join(".fnm")]).map(|d| pkg(&d.join("aliases").join("default"))));
+    v
+}
+/// I percorsi tra virgolette di un file .cmd, per intero.
+fn cmd_paths(cmd: &str, dir: &Path) -> Vec<PathBuf> {
+    cmd.split('"').filter_map(|s| {
+        let s = s.replace('/', "\\");
+        let p = match s.strip_prefix("%~dp0").or_else(|| s.strip_prefix("%dp0%")) {
+            Some(r) => dir.join(r.trim_start_matches('\\')),
+            None => Some(PathBuf::from(&s)).filter(|p| p.is_absolute())?,
+        };
+        std::path::absolute(p).ok()
+    }).collect()
+}
+/// Da un claude.cmd scritto da npm o pnpm ("%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe") alla cartella del pacchetto.
+fn npm_root_in(cmd: &str, dir: &Path) -> Option<PathBuf> {
+    let root = |l: &[PathBuf]| l.iter().find_map(|p| p.ancestors().skip(1).find(|a| a.file_name().is_some_and(|n| n.eq_ignore_ascii_case("claude-code"))).map(Path::to_path_buf));
+    let all = cmd_paths(cmd, dir);
+    // yarn: il suo claude.cmd ne chiama un altro, ed è quello a dire dov'è
+    root(&all).or_else(|| all.iter().filter(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("claude.cmd"))).find_map(|p| root(&cmd_paths(&read_text_file(p)?, p.parent()?))))
+}
+/// claude.exe di un pacchetto npm. Quello in bin è un segnaposto di testo finché npm non esegue lo script d'installazione, e da
+/// npm 12 non lo fa da solo: il programma vero è comunque nel pacchetto per Windows, dentro o accanto.
+fn npm_exe(root: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(root).ok()?; // con pnpm la cartella è un collegamento
+    let real = PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\"));
+    let mut v = vec![root.join("bin").join("claude.exe")];
+    for a in ["x64", "arm64"] {
+        let name = format!("claude-code-win32-{a}");
+        v.push(root.join("node_modules").join("@anthropic-ai").join(&name).join("claude.exe"));
+        v.push(real.with_file_name(&name).join("claude.exe"));
+    }
+    v.into_iter().find(|p| {
+        let mut b = [0u8; 2];
+        fs::File::open(p).and_then(|mut f| f.read_exact(&mut b)).is_ok() && b == *b"MZ"
+    })
+}
+/// Le copie di Claude Code con la loro data: app desktop (la più recente per prima), installazione nativa, PATH, npm.
 fn claude_copies() -> Vec<(PathBuf, u64)> {
     let mut roots: Vec<PathBuf> = claude_pkg_roots().into_iter().map(|r| r.join("claude-code")).collect();
     roots.push(PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Claude").join("claude-code"));
@@ -1726,6 +1788,7 @@ fn claude_copies() -> Vec<(PathBuf, u64)> {
     found.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
     found.extend(Some(native).filter(|p| p.is_file()));
     found.extend(in_path("claude.exe"));
+    found.extend(npm_roots().iter().filter_map(|r| npm_exe(r)));
     let mut seen = std::collections::HashSet::new();
     found.retain(|p| seen.insert(norm(&p.to_string_lossy())));
     found.into_iter().map(|p| { let at = mtime(&p); (p, at) }).collect()
@@ -2727,9 +2790,10 @@ fn focus_session(pid: u32, window: String) -> Result<(), String> {
 }
 
 // ---------- limiti del piano ----------
-/// Una finestra di quota: percentuale usata e fine (secondi). Scaduta non vale più.
-fn limit(w: &Value, now: u64) -> Value {
-    let reset = w["resets_at"].as_f64().map(|t| t as u64);
+/// Una finestra di quota: percentuale usata e fine (secondi). Scaduta non vale più. La fine è un'ora del server: con l'orologio
+/// di Windows avanti di `ahead` secondi si sposta con lui, così ora e conto alla rovescia tornano con quelli che l'utente vede.
+fn limit(w: &Value, now: u64, ahead: i64) -> Value {
+    let reset = w["resets_at"].as_f64().map(|t| (t as u64).saturating_add_signed(ahead));
     match w["used_percentage"].as_f64() {
         Some(p) if reset.is_none_or(|t| t > now) => json!({ "pct": p, "reset": reset }),
         _ => Value::Null,
@@ -2748,15 +2812,15 @@ fn snapshot(cache: &Path, account: &str, default: bool, who: Option<&str>) -> Va
     .filter(|j| who.is_none_or(|w| j["who"].as_str().is_none_or(|x| x == w)))
     .unwrap_or(Value::Null)
 }
-fn limits_from(snap: &Value, now: u64) -> Value {
+fn limits_from(snap: &Value, now: u64, ahead: i64) -> Value {
     let rl = &snap["rate_limits"];
-    json!({ "fiveHour": limit(&rl["five_hour"], now), "sevenDay": limit(&rl["seven_day"], now), "at": if rl.is_object() { snap["rl_at"].as_f64().map(|t| t as u64) } else { None } })
+    json!({ "fiveHour": limit(&rl["five_hour"], now, ahead), "sevenDay": limit(&rl["seven_day"], now, ahead), "at": if rl.is_object() { snap["rl_at"].as_f64().map(|t| t as u64) } else { None } })
 }
 /// Con `why` se le quote non ci sono: bar_state, oppure plan (Claude ha risposto senza darle: solo Pro, Max e Ultra le hanno).
 #[tauri::command(async)]
 fn plan_limits() -> Value {
     let snap = snapshot_now();
-    let mut v = limits_from(&snap, ms(SystemTime::now()) / 1000);
+    let mut v = limits_from(&snap, ms(SystemTime::now()) / 1000, orologio::ahead());
     let (five, week) = (v["fiveHour"].is_null(), v["sevenDay"].is_null());
     // anche quando le ultime sono scadute: se la barra non c'è, di nuove non ne arrivano
     if five || week {
@@ -3069,6 +3133,7 @@ fn open_main(app: &tauri::AppHandle) {
     });
     let (handle, handle2) = (app.clone(), app.clone());
     std::thread::spawn(move || watch_sessions(handle));
+    std::thread::spawn(orologio::watch);
     // cerca subito claude.exe (lancia --version): i comandi di account lo trovano pronto
     std::thread::spawn(move || {
         let _ = claude_exe();
@@ -3600,7 +3665,7 @@ mod tests {
         let win = |p: f64, r: u64| json!({ "used_percentage": p, "resets_at": r });
         fs::write(dir.join("usage.json"), json!({ "rl_at": 90.5, "rate_limits": { "five_hour": win(60.4, 200), "seven_day": win(47.0, 99) } }).to_string()).unwrap();
         fs::write(dir.join("usage-ab12.json"), json!({ "dir": "c:\\users\\x\\.claude-lavoro", "rl_at": 80, "rate_limits": { "five_hour": win(5.0, 300) } }).to_string()).unwrap();
-        let read = |account: &str, default, who: Option<&str>| limits_from(&snapshot(&dir, account, default, who), 100);
+        let read = |account: &str, default, who: Option<&str>| limits_from(&snapshot(&dir, account, default, who), 100, 0);
         assert_eq!(read("", true, None), json!({ "fiveHour": { "pct": 60.4, "reset": 200 }, "sevenDay": null, "at": 90 })); // la settimana è scaduta
         let l = read("C:\\Users\\x\\.claude-lavoro", false, None);
         assert_eq!((l["fiveHour"]["pct"].as_f64(), l["at"].as_u64()), (Some(5.0), Some(80)));
@@ -3774,6 +3839,58 @@ mod tests {
         assert_eq!(st(true, true, &[], json!({ "allowManagedHooksOnly": true }), "2.1.354"), "hooks");
         assert_eq!(st(true, true, &[], Value::Null, "2.1.79"), "old");
         assert_eq!(st(true, true, &[], Value::Null, ""), "on");
+    }
+
+    #[test]
+    fn limiti_con_orologio_sbagliato() {
+        let snap = json!({ "rate_limits": { "five_hour": { "used_percentage": 40, "resets_at": 10_000 } }, "rl_at": 5 });
+        let five = |now, ahead| limits_from(&snap, now, ahead)["fiveHour"].clone();
+        assert_eq!((five(9_000, 0), five(12_000, 0)), (json!({ "pct": 40.0, "reset": 10_000 }), Value::Null));
+        // avanti di un'ora: vale ancora, e la fine è sull'orologio dell'utente
+        assert_eq!((five(12_000, 3_600), five(13_600, 3_600)), (json!({ "pct": 40.0, "reset": 13_600 }), Value::Null));
+        // indietro di un'ora: non resta oltre la fine
+        assert_eq!((five(6_000, -3_600), five(6_400, -3_600)), (json!({ "pct": 40.0, "reset": 6_400 }), Value::Null));
+    }
+
+    #[test]
+    fn claude_da_npm() {
+        let d = tmp("npm à b");
+        let npm = "@ECHO off\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
+        let root = d.join("node_modules").join("@anthropic-ai").join("claude-code");
+        assert_eq!(npm_root_in(npm, &d), Some(root.clone()));
+        // npm di prima (cli.js) e pnpm
+        assert_eq!(npm_root_in("\"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*", &d), Some(root.clone()));
+        assert_eq!(npm_root_in("@\"%~dp0\\global\\5\\..\\5\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\" %*", &d), Some(d.join("global\\5\\node_modules\\@anthropic-ai\\claude-code")));
+        assert_eq!(npm_root_in("\"%~dp0\\altro.exe\" %*", &d), None);
+        let yarn = d.join("y").join("node_modules");
+        fs::create_dir_all(yarn.join(".bin")).unwrap();
+        fs::write(yarn.join(".bin").join("claude.cmd"), "@\"%~dp0\\..\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*").unwrap();
+        assert_eq!(npm_root_in("@\"%~dp0\\..\\y\\node_modules\\.bin\\claude.cmd\"   %*", &d.join("bin")), Some(yarn.join("@anthropic-ai").join("claude-code")));
+        let put = |p: PathBuf, b: &[u8]| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, b).unwrap();
+            p
+        };
+        assert_eq!(npm_exe(&root), None);
+        // segnaposto di testo: non parte
+        let bin = put(root.join("bin").join("claude.exe"), b"echo \"Error\"");
+        assert_eq!(npm_exe(&root), None);
+        let near = put(root.with_file_name("claude-code-win32-x64").join("claude.exe"), b"MZ..");
+        assert_eq!(npm_exe(&root).map(|p| norm(&p.to_string_lossy())), Some(norm(&fs::canonicalize(&near).unwrap().to_string_lossy().replace(r"\\?\", ""))));
+        let inner = put(root.join("node_modules").join("@anthropic-ai").join("claude-code-win32-x64").join("claude.exe"), b"MZ..");
+        assert_eq!(npm_exe(&root), Some(inner));
+        fs::write(&bin, b"MZ..").unwrap();
+        assert_eq!(npm_exe(&root), Some(bin));
+    }
+
+    #[test]
+    fn apri_crea_solo_la_cartella_di_partenza() {
+        let base = base_from(&Value::Null);
+        let gone = tmp("sparita").join("x");
+        assert!(ready_dir(&gone, &Value::Null).is_err() && !gone.exists());
+        assert!(ready_dir(&gone, &json!({ "workspace": gone })).is_err() && !gone.exists());
+        assert!(ready_dir(gone.parent().unwrap(), &Value::Null).is_ok());
+        assert!(base.is_absolute());
     }
 
     #[test]

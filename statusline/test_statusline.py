@@ -47,7 +47,7 @@ class StatuslineTest(unittest.TestCase):
 
     def env(self, **env):
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_LAUNCHER_", "CLAUDE_CONFIG_DIR", "PRISM_", "STATUS_")) and k != "COLUMNS"}
-        return {**e, "STATUS_CACHE": self.tmp.name, "STATUS_TMP": self.tmp.name, "STATUS_NOW": str(NOW),
+        return {**e, "STATUS_CACHE": self.tmp.name, "STATUS_TMP": self.tmp.name, "STATUS_NOW": str(NOW), "STATUS_UPTIME": "5000",
                 "STATUS_NO_POLL": "1", "FREELLM_DB": __file__, "STATUS_FLAPOLL": __file__, "STATUS_TOAST_LOG": str(self.toasts), **env}
 
     def line(self, p, **env):
@@ -225,6 +225,27 @@ class StatuslineTest(unittest.TestCase):
             self.assertIn("5h 85%", self.line(self.payload(five=96, week=10, reset=old)))
             self.assertIn("5h 85%", self.line(self.payload(five=85, week=10, reset=new)))
         self.assertEqual(self.sent(), ["Claude 5h: 80%"])
+
+    def test_wrong_windows_clock(self):
+        # avanti di 3 ore: la finestra finisce tra 2h10, ma per Windows è già finita
+        p = lambda ms, reset=NOW - 3 * 3600 + 2 * 3600 + 600: self.payload(reset=reset, cost=0.8) | {"cost": {"total_cost_usd": 0.8, "total_api_duration_ms": ms}}
+        self.line(p(1))
+        self.assertIn("5h –", self.line(p(2)))
+        self.put("clock.json", {"ahead": 3 * 3600, "boot": NOW - 5000})
+        self.assertIn("5h 63% ↻2h10", self.line(p(3)))
+        self.assertIn("sett 31% ↻2g14h", self.line(p(3)))
+        # indietro di un'ora: finita davvero, anche se l'ultima risposta è di un attimo prima
+        self.put("clock.json", {"ahead": -3600, "boot": NOW - 5000})
+        self.assertIn("5h –", self.line(p(4, NOW + 1800)))
+        self.assertEqual(json.loads((self.dir / "clock.json").read_text(encoding="utf-8"))["ahead"], -3600)
+
+    def test_clock_fixed_with_the_launcher_closed(self):
+        # corretto (indietro di un'ora) o PC riavviato: l'ora di accensione non è più quella, la misura non vale più
+        for boot in (NOW - 5000 + 3600, NOW - 90000):
+            self.put("clock.json", {"ahead": 3600, "boot": boot})
+            self.assertIn("↻2h10", self.line(self.payload()))
+        self.put("clock.json", {"ahead": 3600, "boot": NOW - 5000 + 20})  # lo scarto di giorni acceso
+        self.assertIn("↻3h10", self.line(self.payload()))
 
     def test_accounts_do_not_share_quota(self):
         self.line(self.payload(five=85, week=10, reset=NOW + 5 * 3600))

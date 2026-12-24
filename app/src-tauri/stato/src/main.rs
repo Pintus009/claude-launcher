@@ -261,13 +261,27 @@ fn reading(p: &Value, sid: &str, who: Option<&str>) -> Reading {
     let mark = (old["ms"].as_f64() != Some(ms) || old["who"].is_null() && who.is_some()).then(|| (file, json!({ "ms": n(ms), "who": who })));
     Reading { fresh: Some(fresh), same, mark }
 }
+/// Di quanti secondi l'orologio di Windows è avanti, misurati dal launcher (orologio.rs): le quote finiscono a un'ora del server.
+/// Vale finché l'orologio non viene spostato, cioè finché l'ora di accensione del PC (adesso meno da quanto è acceso) è la stessa.
+fn ahead(now: f64, file: &Path) -> f64 {
+    let Some(v) = read_json(file) else { return 0.0 };
+    // STATUS_UPTIME: solo per i test
+    let up = Some(env_num("STATUS_UPTIME")).filter(|t| *t > 0.0).unwrap_or_else(|| unsafe { GetTickCount64() } as f64 / 1000.0);
+    v["ahead"].as_f64().filter(|_| v["boot"].as_f64().is_some_and(|b| (now - up - b).abs() < 60.0)).unwrap_or(0.0)
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetTickCount64() -> u64;
+}
 fn object(v: Option<Value>) -> Map<String, Value> {
     match v {
         Some(Value::Object(m)) => m,
         _ => Map::new(),
     }
 }
-fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, r: &Reading, who: Option<&str>, dir: &str, file: &Path) -> (Map<String, Value>, bool) {
+/// `now`: l'ora di Windows; `srv`: quella del server.
+#[allow(clippy::too_many_arguments)]
+fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, srv: f64, r: &Reading, who: Option<&str>, dir: &str, file: &Path) -> (Map<String, Value>, bool) {
     let mut snap = object(read_json(file));
     let fresh = r.fresh;
     // Cambiato l'accesso, le quote di prima sono di un altro: né quelle salvate né quelle che rimanda una sessione ferma
@@ -295,7 +309,7 @@ fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, r: &Reading, who: Option<
         let prev = limits.get(*key).cloned().unwrap_or(Value::Null);
         // Una sessione ferma rimanda la finestra di prima: scaduta o più vecchia di quella salvata non conta.
         if let Some(r) = w.reset {
-            if r <= now || (fresh != Some(true) && prev["resets_at"].as_f64().is_some_and(|q| r < q)) {
+            if r <= srv || (fresh != Some(true) && prev["resets_at"].as_f64().is_some_and(|q| r < q)) {
                 wins[i] = None;
                 continue;
             }
@@ -333,15 +347,15 @@ fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, r: &Reading, who: Option<
     let saved = write_json(file, &Value::Object(snap.clone()));
     (snap, saved)
 }
-fn current(snap: &Map<String, Value>, now: f64) -> Wins {
+fn current(snap: &Map<String, Value>, now: f64, srv: f64) -> Wins {
     let at = snap.get("rl_at").and_then(Value::as_f64).unwrap_or(now);
     WINDOWS.map(|(key, _)| {
         let w = snap.get("rate_limits")?.get(key)?;
         let reset = w["resets_at"].as_f64();
-        reset.is_none_or(|r| r > now).then_some(Win { pct: w["used_percentage"].as_f64()?, reset, age: now - at })
+        reset.is_none_or(|r| r > srv).then_some(Win { pct: w["used_percentage"].as_f64()?, reset, age: now - at })
     })
 }
-fn check_alerts(wins: &Wins, now: f64, file: &Path) {
+fn check_alerts(wins: &Wins, srv: f64, file: &Path) {
     let mut state = object(read_json(file));
     let mut changed = false;
     for (i, (key, label)) in WINDOWS.iter().enumerate() {
@@ -359,7 +373,7 @@ fn check_alerts(wins: &Wins, now: f64, file: &Path) {
         if let Some(top) = ALERTS.into_iter().rfind(|t| w.pct >= *t && !sent.contains(t)) {
             sent = ALERTS.into_iter().filter(|t| *t <= top || sent.contains(t)).collect();
             changed = true;
-            let end = w.reset.map(|r| format!(", si azzera tra {}", left(r - now))).unwrap_or_default();
+            let end = w.reset.map(|r| format!(", si azzera tra {}", left(r - srv))).unwrap_or_default();
             let span = if i == 0 { "nelle 5 ore" } else { "nella settimana" };
             toast(&format!("Claude {label}: {top}%"), &format!("Quota usata: {}% {span}{end}.", round(w.pct)));
         }
@@ -495,11 +509,12 @@ fn line(raw: &[u8], now: f64) -> String {
     let mut wins = official(&p);
     let who = who();
     let r = reading(&p, &sid, who.as_deref());
-    let (mut snap, saved) = save_snapshot(&p, &mut wins, now, &r, who.as_deref(), &dir, &usage);
+    let srv = now - ahead(now, &cache().join("clock.json"));
+    let (mut snap, saved) = save_snapshot(&p, &mut wins, now, srv, &r, who.as_deref(), &dir, &usage);
     if let Some((file, mark)) = r.mark.filter(|_| saved) {
         write_json(&file, &mark);
     }
-    check_alerts(&wins, now, &alerts);
+    check_alerts(&wins, srv, &alerts);
     if check_asked(&p, &mut snap, now) {
         write_json(&usage, &Value::Object(snap.clone()));
     }
@@ -531,7 +546,7 @@ fn line(raw: &[u8], now: f64) -> String {
         head.push(c.on(TEXT, name(m)));
     }
 
-    let wins = current(&snap, now);
+    let wins = current(&snap, now, srv);
     let poll = poller();
     let fla = poll.as_ref().and_then(|_| read_json(&cache().join("fla.json")));
     if let Some(script) = &poll {
@@ -554,7 +569,7 @@ fn line(raw: &[u8], now: f64) -> String {
             };
             let mut t = c.on(level(w.pct), &format!("{label} {}%", round(w.pct)));
             if let Some(r) = w.reset.filter(|_| cut < 3 - i) {
-                t += &c.on(DIM, &format!(" ↻{}", left(r - now)));
+                t += &c.on(DIM, &format!(" ↻{}", left(r - srv)));
             }
             parts.push(t);
         }

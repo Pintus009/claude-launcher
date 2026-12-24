@@ -217,7 +217,9 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
     <div className={`page project${wide ? ' wide' : ''}`} ref={root}>
       {noClaude && (
         <Notice action={<Btn small kind="primary" className={installing ? 'lavora' : ''} onClick={install} disabled={installing}>{installing ? 'Installazione…' : 'Installa Claude Code'}</Btn>}>
-          Claude Code non è installato su questo PC. Senza, le sessioni non possono partire.
+          {claude?.npm
+            ? 'Claude Code installato con npm è troppo vecchio o incompleto. Installalo da qui: le sessioni useranno la copia nuova.'
+            : 'Claude Code non è installato su questo PC. Senza, le sessioni non possono partire.'}
         </Notice>
       )}
       <Launch path={path} cfg={cfg} setCfg={setCfg} warn={warn} last={last} loading={!sessions} noClaude={noClaude} onNew={() => void run({})} go={go} />

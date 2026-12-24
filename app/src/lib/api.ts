@@ -81,7 +81,8 @@ export type SetupItem = { id: string; needs: string[]; state: 'missing' | 'there
 export type Setup = { running: boolean; stopping: boolean; winget: boolean; batch: string[]; items: SetupItem[] };
 /** keys: fornitore -> esito dell'ultimo controllo; null se non si può leggere. La chiave non arriva mai qui. */
 export type FreeLlm = { installed: boolean; opened: boolean; keys: Record<string, string> | null };
-export type ClaudeInfo = { exe: string | null; version: string | null };
+/** npm: c'è solo una copia di npm che non si può usare (troppo vecchia o a metà). */
+export type ClaudeInfo = { exe: string | null; version: string | null; npm?: boolean };
 export type WikiDocs = { docs: Record<string, { text: string; mtime: number }>; errors: string[] };
 
 /** Modalità che adesso non si può usare (hidden_modes in lib.rs), con il motivo. */
