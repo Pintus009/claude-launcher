@@ -8,7 +8,9 @@ const { spawn } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { read, write, redact, isSecretFile } = require('./freellm/common');
 
-const BASE = process.env.FREELLM_BASE || 'http://127.0.0.1:31415';
+// se 31415 è occupata FreeLLMAPI ne prende un'altra e la scrive in config.json
+const port = () => { try { return Number(JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, 'FreeLLMAPI', 'config.json'), 'utf8')).port) || 31415; } catch { return 31415; } };
+const BASE = process.env.FREELLM_BASE || `http://127.0.0.1:${port()}`;
 const EXE = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'freellmapi-desktop', 'FreeLLMAPI.exe');
 const MAX_CHARS = 400000;
 const CALL_MS = 120000;

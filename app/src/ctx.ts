@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react';
 import type { Account, ClaudeInfo, Db, HiddenMode, Paths, Ui } from './lib/api';
 import type { Live } from './lib/live';
 import type { MenuReq } from './components/ui';
+import type { Page } from './components/Sidebar';
 
 export type Intent = 'success' | 'error' | 'info' | 'warning';
 
@@ -23,13 +24,15 @@ export type AppCtx = {
   /** Cambia a ogni rilettura completa: le pagine ricaricano i loro dati. */
   rev: number;
   updateDb: (fn: (d: Db) => void) => Promise<void>;
-  updateUi: (patch: Partial<Ui>) => void;
+  updateUi: (patch: Partial<Ui>) => Promise<boolean>;
   toast: (text: string, intent?: Intent) => void;
   /** Apre un menu al mouse o sotto il suo pulsante. */
   menu: (r: MenuReq) => void;
   switchAccount: (id: string) => Promise<void>;
   reloadAll: () => Promise<void>;
   setClaude: (c: ClaudeInfo) => void;
+  /** Cambia pagina; tab: scheda della Guida. */
+  go: (page: Page, tab?: string) => void;
   /** Conferma generica: risolve true se l'utente sceglie il pulsante principale. */
   confirm: (o: { title: string; body: string; ok: string }) => Promise<boolean>;
 };

@@ -108,6 +108,14 @@
 @keyframes cerca { 0%, 100% { translate: 0 -3px; } 25% { translate: 3px 0; } 50% { translate: 0 3px; } 75% { translate: -3px 0; } }
 .search-x { animation: sosta .4s var(--molla); }
 @keyframes sosta { from { scale: .5; } }
+/* prepara questo PC: il treno sta in fermata mentre installa, la spunta scatta quando arriva */
+:root[data-moto=si] .comp-ora { animation: fermo 1s var(--sposta) infinite alternate; }
+@keyframes fermo { from { translate: 0 -3px; } to { translate: 0 3px; } }
+:root[data-moto=si] .prep.corso .comp.scelto .comp-ok { animation: sosta .45s var(--molla); }
+/* fornitori: la riga si apre come una porta */
+:root[data-moto=si] .forn::details-content { block-size: 0; overflow: clip; transition: block-size .34s var(--frena), content-visibility .34s allow-discrete; }
+:root[data-moto=si] .forn[open]::details-content { block-size: auto; }
+.forn-c { transition: rotate .34s var(--frena); }
 .chev { transition: rotate .45s var(--molla), translate .2s var(--svelto); }
 .menu-i { transition: translate .2s var(--svelto); }
 .field { transition: border-color .12s; }

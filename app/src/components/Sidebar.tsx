@@ -10,7 +10,7 @@ import { useApp } from '../ctx';
 import { LiveList } from './Live';
 import { Btn, Field, IconBtn, Modal, Plate, Search, rowKeys, useRove } from './ui';
 
-export type Page = 'project' | 'settings' | 'help';
+export type Page = 'project' | 'settings' | 'help' | 'prepare';
 
 const MIN_W = 200, MAX_W = 480, DEF_W = 248;
 

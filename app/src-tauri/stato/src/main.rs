@@ -53,18 +53,33 @@ fn suffix(dir: &str) -> String {
     if dir == full(&home().join(".claude")) { String::new() } else { format!("-{}", &sha1_smol::Sha1::from(dir).digest().to_string()[..8]) }
 }
 
+/// Di chi sono le quote: impronta dell'accesso salvato da Claude Code (.claude.json), mai l'accesso stesso. Uscendo ed entrando con
+/// un altro account la cartella resta quella. "" = nessun accesso; None = non si legge, e allora non si decide niente.
+/// La stessa impronta la calcola il launcher (who_in in lib.rs).
+fn who() -> Option<String> {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(home);
+    let a = &read_json(&dir.join(".claude.json"))?["oauthAccount"];
+    let Some(id) = a["accountUuid"].as_str() else { return Some(String::new()) };
+    Some(format!("{:016x}", fnv1a_64(&format!("{id}/{}", a["organizationUuid"].as_str().unwrap_or("")))))
+}
+fn fnv1a_64(s: &str) -> u64 {
+    s.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
 // ---------- file ----------
 fn read_json(p: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(p).ok()?).ok().filter(|v: &Value| !v.is_null())
 }
 /// Scrittura atomica: chi legge non vede mai un file a metà. Se non riesce, si riprova al prossimo giro.
-fn write_json(p: &Path, v: &Value) {
-    let Some(dir) = p.parent() else { return };
+fn write_json(p: &Path, v: &Value) -> bool {
+    let Some(dir) = p.parent() else { return false };
     let _ = fs::create_dir_all(dir);
     let t = dir.join(format!("{}.{}.tmp", p.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
-    if fs::write(&t, v.to_string()).and_then(|_| fs::rename(&t, p)).is_err() {
+    let ok = fs::write(&t, v.to_string()).and_then(|_| fs::rename(&t, p)).is_ok();
+    if !ok {
         let _ = fs::remove_file(&t);
     }
+    ok
 }
 fn mtime(p: &Path) -> Option<f64> {
     fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs_f64())
@@ -150,7 +165,8 @@ fn name(v: &str) -> &str {
 struct Paint(bool);
 impl Paint {
     fn new() -> Paint {
-        Paint(matches!(env("COLORTERM").as_deref(), Some("truecolor" | "24bit")) || std::env::var_os("WT_SESSION").is_some())
+        // le console di Windows 10 e 11 hanno tutti i colori, anche quando nessuna variabile lo dice: la barra è uguale ovunque
+        Paint(cfg!(windows) || matches!(env("COLORTERM").as_deref(), Some("truecolor" | "24bit")))
     }
     fn on(&self, (r, g, b, basic): Color, text: &str) -> String {
         if self.0 { format!("\x1b[38;2;{r};{g};{b}m{text}\x1b[0m") } else { format!("\x1b[{basic}m{text}\x1b[0m") }
@@ -228,16 +244,22 @@ fn official(p: &Value) -> Wins {
         Some(Win { pct: w["used_percentage"].as_f64()?, reset: parse_reset(&w["resets_at"]), age: 0.0 })
     })
 }
-/// Il server ha appena risposto a questa sessione? Il tempo API cresce solo con una risposta: se è fermo, la sessione
-/// sta rimandando quote vecchie. None se Claude Code non lo passa.
-fn is_fresh(p: &Value, sid: &str) -> Option<bool> {
-    let ms = p["cost"]["total_api_duration_ms"].as_f64().filter(|_| !sid.is_empty())?;
+/// Cosa si sa della sessione. fresh: il server le ha appena risposto (il tempo API cresce solo con una risposta: se è fermo sta
+/// rimandando quote vecchie); None se Claude Code non lo passa. same: le sue quote sono dell'accesso di adesso, non di quello di
+/// prima. mark: da scrivere dopo aver salvato le quote, perché Claude Code può interrompere la barra a metà.
+struct Reading {
+    fresh: Option<bool>,
+    same: bool,
+    mark: Option<(PathBuf, Value)>,
+}
+fn reading(p: &Value, sid: &str, who: Option<&str>) -> Reading {
+    let Some(ms) = p["cost"]["total_api_duration_ms"].as_f64().filter(|_| !sid.is_empty()) else { return Reading { fresh: None, same: true, mark: None } };
     let file = tmp().join(format!("api-{sid}.json"));
-    let seen = read_json(&file).and_then(|v| v["ms"].as_f64());
-    if seen != Some(ms) {
-        write_json(&file, &json!({ "ms": n(ms) }));
-    }
-    Some(seen.is_some_and(|s| ms > s))
+    let old = read_json(&file).unwrap_or(Value::Null);
+    let fresh = old["ms"].as_f64().is_some_and(|s| ms > s);
+    let same = fresh || who.is_none_or(|w| old["who"].as_str().is_none_or(|x| x == w));
+    let mark = (old["ms"].as_f64() != Some(ms) || old["who"].is_null() && who.is_some()).then(|| (file, json!({ "ms": n(ms), "who": who })));
+    Reading { fresh: Some(fresh), same, mark }
 }
 fn object(v: Option<Value>) -> Map<String, Value> {
     match v {
@@ -245,10 +267,29 @@ fn object(v: Option<Value>) -> Map<String, Value> {
         _ => Map::new(),
     }
 }
-fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, fresh: Option<bool>, dir: &str, file: &Path) -> Map<String, Value> {
+fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, r: &Reading, who: Option<&str>, dir: &str, file: &Path) -> (Map<String, Value>, bool) {
     let mut snap = object(read_json(file));
+    let fresh = r.fresh;
+    // Cambiato l'accesso, le quote di prima sono di un altro: né quelle salvate né quelle che rimanda una sessione ferma
+    if let Some(w) = who {
+        if snap.get("who").and_then(Value::as_str).is_some_and(|old| old != w) {
+            for k in ["rate_limits", "rl_at", "no_limits", "faults"] {
+                snap.shift_remove(k);
+            }
+        }
+        snap.insert("who".into(), json!(w));
+    }
+    if !r.same {
+        *wins = [None; 2];
+    }
+    // Claude ha appena risposto ma le quote non ci sono: le passa solo con Pro, Max e Ultra. Lo dice il launcher.
+    if official(p).iter().any(Option::is_some) {
+        snap.shift_remove("no_limits");
+    } else if fresh == Some(true) {
+        snap.insert("no_limits".into(), json!(true));
+    }
     let mut limits = object(snap.get("rate_limits").cloned());
-    let mut any = false;
+    let (mut any, mut read) = (false, false);
     for (i, (key, _)) in WINDOWS.iter().enumerate() {
         let Some(mut w) = wins[i] else { continue };
         let prev = limits.get(*key).cloned().unwrap_or(Value::Null);
@@ -266,13 +307,17 @@ fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, fresh: Option<bool>, dir:
                 w.pct = if fresh.is_none() { q.max(w.pct) } else { q };
             }
         }
+        // una sessione ferma ripete la barra ogni 30 secondi con lo stesso dato: non è una lettura nuova
+        read |= fresh != Some(false) || prev.is_null() || prev["resets_at"].as_f64() != w.reset;
         limits.insert(key.to_string(), json!({ "used_percentage": n(w.pct), "resets_at": opt(w.reset) }));
         wins[i] = Some(w);
         any = true;
     }
     if any {
         snap.insert("rate_limits".into(), Value::Object(limits));
-        snap.insert("rl_at".into(), n(now));
+        if read || !snap.contains_key("rl_at") {
+            snap.insert("rl_at".into(), n(now));
+        }
     }
     for (k, v) in [
         ("dir", json!(dir)),
@@ -285,8 +330,8 @@ fn save_snapshot(p: &Value, wins: &mut Wins, now: f64, fresh: Option<bool>, dir:
     ] {
         snap.insert(k.into(), v);
     }
-    write_json(file, &Value::Object(snap.clone()));
-    snap
+    let saved = write_json(file, &Value::Object(snap.clone()));
+    (snap, saved)
 }
 fn current(snap: &Map<String, Value>, now: f64) -> Wins {
     let at = snap.get("rl_at").and_then(Value::as_f64).unwrap_or(now);
@@ -448,16 +493,27 @@ fn line(raw: &[u8], now: f64) -> String {
     let dir = account();
     let (usage, alerts) = (cache().join(format!("usage{}.json", suffix(&dir))), cache().join(format!("alerts{}.json", suffix(&dir))));
     let mut wins = official(&p);
-    let mut snap = save_snapshot(&p, &mut wins, now, is_fresh(&p, &sid), &dir, &usage);
+    let who = who();
+    let r = reading(&p, &sid, who.as_deref());
+    let (mut snap, saved) = save_snapshot(&p, &mut wins, now, &r, who.as_deref(), &dir, &usage);
+    if let Some((file, mark)) = r.mark.filter(|_| saved) {
+        write_json(&file, &mark);
+    }
     check_alerts(&wins, now, &alerts);
     if check_asked(&p, &mut snap, now) {
         write_json(&usage, &Value::Object(snap.clone()));
     }
 
-    // riprendendo una sessione il file può essere di un avvio precedente: vale solo se è di questo
+    // riprendendo una sessione il file può essere di un avvio precedente: vale solo se è di questo. Fuori dal launcher l'ora di
+    // avvio si ricava da quanto la sessione è aperta
+    let start = Some(env_num("CLAUDE_LAUNCHER_START")).filter(|t| *t > 0.0)
+        .or_else(|| p["cost"]["total_duration_ms"].as_f64().map(|t| now - t / 1000.0 - 5.0)).unwrap_or(0.0);
     let saved = cache().join("mode").join(&sid);
-    let mode = Some(saved).filter(|f| !sid.is_empty() && mtime(f).is_some_and(|t| t >= env_num("CLAUDE_LAUNCHER_START")))
-        .and_then(|f| fs::read_to_string(f).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    let mode = Some(saved).filter(|f| !sid.is_empty() && mtime(f).is_some_and(|t| t >= start))
+        .and_then(|f| fs::read_to_string(f).ok())
+        // scritta in una sessione del launcher poi ripresa a mano: dice il suo avvio, e non è questo
+        .filter(|s| s.lines().nth(1).is_none_or(|t| t == env("CLAUDE_LAUNCHER_START").unwrap_or_default()))
+        .and_then(|s| s.lines().next().map(|m| m.trim().to_string())).filter(|s| !s.is_empty())
         .or_else(|| env("CLAUDE_LAUNCHER_MODE").filter(|s| !s.is_empty()));
 
     let c = Paint::new();
@@ -527,7 +583,10 @@ fn hook(raw: &[u8]) {
     let sid = session(&p);
     if let Some(mode) = p["permission_mode"].as_str().filter(|m| !m.is_empty() && !sid.is_empty()) {
         let dir = cache().join("mode");
-        let _ = fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join(sid), mode));
+        let _ = fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join(sid), match env("CLAUDE_LAUNCHER_START") {
+            Some(t) => format!("{mode}\n{t}"),
+            None => mode.to_string(),
+        }));
     }
 }
 

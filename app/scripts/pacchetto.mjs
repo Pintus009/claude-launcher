@@ -29,4 +29,8 @@ if (existsSync(jobs)) for (const f of readdirSync(jobs).filter((x) => x.endsWith
   const piece = readFileSync(join(jobs, f)).subarray(0, 120);
   if (piece.length > 40 && b.includes(piece)) throw new Error(`nell'exe c'è un lavoro di fla: ${f}`);
 }
+// la configurazione personale: nel setup dato a mano c'è, in quello pubblico mai
+const mia = b.includes('@@HOME@@/.claude/routing-read.js');
+if (mia && process.env.SENZA_CONFIGURAZIONE) throw new Error('nell\'exe c\'è la configurazione personale');
+console.log(mia ? 'Con la configurazione personale: da dare a mano, non da pubblicare.' : 'Senza configurazione personale.');
 console.log(exe + '\n' + join(nsis, setup));

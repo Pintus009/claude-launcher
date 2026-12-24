@@ -20,6 +20,7 @@ const SECTIONS: { title: string; steps: string[] }[] = [
     'Sopra i pulsanti di avvio trovi la quota già usata nelle 5 ore e nella settimana, con l\'ora in cui si azzera.',
     'I valori arrivano dall\'ultima sessione che ha risposto. Se hanno più di 10 minuti, accanto leggi di quando sono.',
     'La barra diventa gialla dal 70% e rossa dal 90%.',
+    'Gli stessi numeri sono nella barra sotto Claude, in ogni terminale. Si spegne in Impostazioni, Barra di stato.',
   ] },
   { title: 'Scegliere modello, sforzo e permessi', steps: [
     'Passa il mouse su un valore, o raggiungilo con la tastiera, e la riga lì sotto spiega cosa cambia e quanto consuma.',

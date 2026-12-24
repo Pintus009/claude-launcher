@@ -6,29 +6,31 @@ An unofficial Windows desktop launcher for [Claude Code](https://code.claude.com
 
 Get the latest version from [Releases](../../releases/latest):
 
-- `Claude-Launcher-<version>-setup.exe` is the installer. It needs no admin rights and installs WebView2 if it's missing. You only need it once: from 5.3.0 on, the launcher updates itself.
+- `Claude-Launcher-<version>-setup.exe` is the installer. It needs no admin rights and installs WebView2 if it's missing. The launcher then opens on a page that installs everything else. You only need it once: from 5.3.0 on, the launcher updates itself.
 
 Because the exe isn't signed, Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**.
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
-- Claude Code. If it is missing, the launcher shows an **Install Claude Code** button that runs the official installer in a PowerShell window:
+- An internet connection.
+- Claude Code. **Set up this PC** (see below) installs it, or you can run the official installer yourself:
   ```powershell
   irm https://claude.ai/install.ps1 | iex
   ```
   If you installed it with npm, run `claude install` once. Then sign in from the launcher (**Sign in**) or with `claude auth login`.
-- Optional: Windows Terminal (without it, sessions open in a PowerShell window), Git and VS Code.
+- Optional, also installed by **Set up this PC**: Windows Terminal (without it, sessions open in a PowerShell window), Git, Node.js, Python and VS Code.
 
 ## Features
 
+- **Set up this PC.** Shows what is installed and what is missing, and installs what you tick, one component at a time: Claude Code, Windows Terminal, Git, Node.js, Python, FreeLLMAPI, OpenPencil with its command line, Phosphor icons and, if you want them, developer tools. Most of them come from winget. It leaves what you already have alone, and one failure doesn't stop the rest. It opens by itself only the first time; later it is in Settings. Windows may ask for permission for some components.
 - **Projects.** Each one is a line with its own colour and two-letter code, which its terminal tab keeps too. They come from your Claude Code history and from a projects folder. The projects folder defaults to `%USERPROFILE%\Claude Projects`; change it in Settings. Pin them, or hide them and show them again from Settings.
 - **Sessions.** Title, date, model and context size; filter them, search inside the messages and resume them. A warning appears before resuming a long session.
 - **Open now.** The sessions running on this PC: which ones are working, which ones are waiting for you and which ones have finished. Click one started from the launcher to bring its window to the front. With the launcher open, Windows notifies you when a session that worked for at least 15 seconds finishes or needs an answer.
 - **No double resume.** If a session is already open, the launcher offers its window or a copy of the conversation.
-- **Status bar.** Every session started from the launcher shows model, options, context, 5-hour and weekly limits and cost below Claude. It is a small program inside the launcher, so it needs neither Node.js nor Python. If you already have a status line, yours stays. In a new folder it appears after you accept Claude Code's trust request, and turning off all hooks turns it off too.
+- **Status bar.** Every Claude Code session in the terminal, started from the launcher or by hand, shows model, options, context, 5-hour and weekly limits and cost below Claude. It is a small program inside the launcher, so it needs neither Node.js nor Python. If you already have a status line, the launcher replaces it and remembers it: turn ours off in Settings and yours comes back. In a new folder it appears after you accept Claude Code's trust request, and turning off all hooks turns it off too.
 - **Plan limits.** Share of the 5-hour and weekly limits already used and when they reset, read from the data that the status bar saves. Claude Code sends them only with a Pro, Max or Ultra plan.
-- **Free models for easy tasks.** Optional, off by default: the `fla` command lets Claude hand easy tasks to [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi). It needs FreeLLMAPI, Python 3 and Node.js 22.13 or later. Prompts and attached files go to third-party services.
+- **Free models for easy tasks.** Optional, off by default: the `fla` command lets Claude hand easy tasks to [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi). It needs FreeLLMAPI, Python 3 and Node.js 22.13 or later. Prompts and attached files go to third-party services. The **Modelli gratuiti** tab in the guide explains how to get a key from seven providers, with their limits and what they do with your data. The launcher only checks whether a key exists and works; it never reads the key.
 - **Launch options.** Model, effort, ultracode, speed and permission mode, saved for each project. Options that your plan, settings or Claude Code version don't offer are hidden and come back on their own; Settings lists them with the reason.
 - **What loads at startup.** CLAUDE.md files, memory, hooks, plugins, skills and MCP servers with an estimated token weight. Anything you turn off is off only in the sessions started from the launcher.
 - **Shell below Claude.** Optional: Windows Terminal opens split, with PowerShell, Command Prompt, Git Bash or WSL in the same folder.
@@ -40,7 +42,7 @@ Because the exe isn't signed, Windows may show "Windows protected your PC". Clic
 
 ## Data
 
-Settings, the project list, the status bar and `fla` are stored in `%APPDATA%\it.mattia.claude-launcher`. The launcher connects them only to the sessions it starts and doesn't change your Claude Code settings. Extra accounts live in `%USERPROFILE%\.claude-<name>`; removing an account from the launcher keeps its folder. The list of open sessions comes from the files Claude Code keeps in `.claude\sessions`, whose format is undocumented: if it changes, the list stays empty. The launcher never reads or stores your credentials: signing in and out goes through `claude auth`. The update check is a plain request to GitHub: it sends none of your data and uses no Claude tokens.
+Settings, the project list, the status bar and `fla` are stored in `%APPDATA%\it.mattia.claude-launcher`. The launcher writes one entry in your Claude Code settings: `statusLine`, in the `settings.json` of each account, after saving a copy in the `backups` folder next to it. Turning the status bar off, removing the account from the launcher or uninstalling puts back what was there. `fla` is connected only to the sessions the launcher starts. More is written only by a setup file that carries a personal configuration, and only if you tick it: it adds the missing files, merges `settings.json` and saves a copy of the old one first. Extra accounts live in `%USERPROFILE%\.claude-<name>`; removing an account from the launcher keeps its folder. The list of open sessions comes from the files Claude Code keeps in `.claude\sessions`, whose format is undocumented: if it changes, the list stays empty. The launcher never reads or stores your credentials: signing in and out goes through `claude auth`. To tell one account's limits from another's it saves a hash of the account ID. The update check is a plain request to GitHub: it sends none of your data and uses no Claude tokens.
 
 ## Build from source
 

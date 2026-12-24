@@ -24,7 +24,35 @@ fn stato() {
     std::fs::copy(target.join("release").join("claude-stato.exe"), out.join("claude-stato.exe")).unwrap();
 }
 
+/// Elenco dei file di configurazione/ (la configurazione personale, preparata da scripts/configurazione.mjs), che prepara.rs include nell'exe.
+/// Vuoto se la cartella non c'è o con SENZA_CONFIGURAZIONE=1, come fa pubblica.mjs: il setup pubblico non la contiene mai.
+fn configurazione() {
+    println!("cargo:rerun-if-env-changed=SENZA_CONFIGURAZIONE");
+    let dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("..").join("..").join("configurazione");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut files = vec![];
+    if std::env::var_os("SENZA_CONFIGURAZIONE").is_none() {
+        let mut todo = vec![dir.clone()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    println!("cargo:rerun-if-changed={}", p.display());
+                    files.push((p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"), p));
+                }
+            }
+        }
+    }
+    files.sort();
+    let rows: String = files.iter().map(|(n, p)| format!("    ({n:?}, include_bytes!({:?})),\n", p.to_string_lossy())).collect();
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("configurazione.rs");
+    std::fs::write(out, format!("static CONFIG: [(&str, &[u8]); {}] = [\n{rows}];\n", files.len())).unwrap();
+}
+
 fn main() {
     stato();
+    configurazione();
     tauri_build::build()
 }

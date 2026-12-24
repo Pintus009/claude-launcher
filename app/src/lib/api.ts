@@ -34,8 +34,12 @@ export type Ui = {
   notify?: boolean;
   /** Animazioni: "" = come Windows, "on" = sempre, "off" = mai. */
   motion?: '' | 'on' | 'off';
+  /** «Prepara questo PC»: open si riapre all'avvio (mai concluso), done no. Manca su chi ha aggiornato. */
+  prepare?: 'open' | 'done';
   /** Mostra anche le modalità che risultano non disponibili. */
   allModes?: boolean;
+  /** Barra del launcher in tutte le sessioni di Claude Code; accesa se manca. La legge barra.rs. */
+  bar?: boolean;
   /** Sessioni avviate dal launcher (id -> ora): la loro finestra di Windows Terminal ha un nome e si può ritrovare. */
   opened?: Record<string, number>;
   [k: string]: unknown;
@@ -71,6 +75,12 @@ export type StartupInfo = {
 
 export type Skill = { name: string; description: string | null; source: string; kind: 'skill' | 'command'; enabled: boolean };
 export type AccountStatus = { loggedIn: boolean; email?: string; subscriptionType?: string; authMethod?: string; configDirectory?: string; missing?: boolean; error?: string };
+/** Componente di «Prepara questo PC». error: messaggio, oppure "manca:<id>" se non c'è un componente che gli serve. */
+export type SetupItem = { id: string; needs: string[]; state: 'missing' | 'there' | 'wait' | 'now' | 'error' | 'reboot'; version: string | null; error: string | null; note: string | null };
+/** batch: i componenti dell'ultima installazione. */
+export type Setup = { running: boolean; stopping: boolean; winget: boolean; batch: string[]; items: SetupItem[] };
+/** keys: fornitore -> esito dell'ultimo controllo; null se non si può leggere. La chiave non arriva mai qui. */
+export type FreeLlm = { installed: boolean; opened: boolean; keys: Record<string, string> | null };
 export type ClaudeInfo = { exe: string | null; version: string | null };
 export type WikiDocs = { docs: Record<string, { text: string; mtime: number }>; errors: string[] };
 
@@ -99,11 +109,13 @@ export type LiveSession = {
 };
 /** Quota usata (0-100) e fine della finestra in secondi; null se scaduta o mai letta. at: ora della lettura, in secondi. */
 export type Limit = { pct: number; reset: number | null };
-/** Null dal comando: le quote non arriveranno (barra bloccata o di altri). */
-export type PlanLimits = { fiveHour: Limit | null; sevenDay: Limit | null; at: number | null };
+/** Perché la barra di stato, e con lei i limiti, non c'è: spenta qui, bloccata, hook spenti in Claude Code, Claude Code vecchio. */
+export type BarWhy = 'off' | 'blocked' | 'hooks' | 'old';
+/** why, se manca una quota e una nuova non arriverà: quello della barra, oppure plan = Claude ha risposto senza darle (non è un piano Pro, Max o Ultra). */
+export type PlanLimits = { fiveHour: Limit | null; sevenDay: Limit | null; at: number | null; why?: BarWhy | 'plan' | null };
 
-/** Barra di stato e fla (extras in lib.rs). bar: accesa, sostituita da quella dell'utente, bloccata. fla: wired = collegato a mano. */
-export type Extras = { bar: 'on' | 'yours' | 'blocked'; error: string | null; fla: 'wired' | 'on' | 'off'; missing: string[] };
+/** Barra di stato e fla (extras in lib.rs). outside: la barra c'è anche nelle sessioni aperte a mano. fla: wired = collegato a mano. */
+export type Extras = { bar: 'on' | BarWhy; outside: boolean; error: string | null; fla: 'wired' | 'on' | 'off'; missing: string[] };
 
 /** Aggiornamenti del launcher (update.rs). kind: auto = copia messa dal setup, dev = dentro i sorgenti, manual = exe da solo.
  *  ready: versione scaricata che aspetta; blocked: non si è installata in due tentativi; late: due settimane senza un controllo riuscito. */
@@ -127,7 +139,8 @@ export const api = {
   searchSessions: (path: string, q: string) => invoke<SearchHit[]>('search_sessions', { path, q }),
   startupInfo: (path: string) => invoke<StartupInfo>('startup_info', { path }),
   skills: (path: string) => invoke<Skill[]>('skills', { path }),
-  launch: (opts: LaunchOpts) => invoke<void>('launch', { opts }),
+  /** wt: si è aperta in Windows Terminal (altrimenti in una finestra di PowerShell); bar: perché la barra di stato non parte. */
+  launch: (opts: LaunchOpts) => invoke<{ wt: boolean; bar: string | null }>('launch', { opts }),
   openCode: (path: string) => invoke<void>('open_code', { path }),
   openDir: (path: string) => invoke<void>('open_dir', { path }),
   setAccount: (dir: string | null) => invoke<void>('set_account', { dir }),
@@ -143,9 +156,23 @@ export const api = {
   openSessions: () => invoke<LiveSession[]>('open_sessions'),
   /** Porta davanti la finestra di Windows Terminal di una sessione avviata dal launcher. */
   focusSession: (pid: number, window: string) => invoke<void>('focus_session', { pid, window }),
-  planLimits: () => invoke<PlanLimits | null>('plan_limits'),
+  planLimits: () => invoke<PlanLimits>('plan_limits'),
   extras: () => invoke<Extras>('extras'),
+  setBar: (on: boolean) => invoke<Extras>('set_bar', { on }),
+  /** Account tolto dal launcher: nelle sue impostazioni torna la barra di prima. */
+  barForget: (dir: string) => invoke<void>('bar_forget', { dir }),
+  /** Una volta sola: barra appena messa nelle impostazioni di Claude Code, o perché non si può mettere (on) o togliere. */
+  barNews: () => invoke<{ on: boolean; set: boolean; error: string | null } | null>('bar_news'),
   setFla: (on: boolean) => invoke<Extras>('set_fla', { on }),
+  /** scan: riprova tutti i programmi; altrimenti lo stato che il backend conosce già. */
+  setupState: (scan: boolean) => invoke<Setup>('prepara_state', { scan }),
+  setupStart: (ids: string[]) => invoke<Setup>('prepara_start', { ids }),
+  setupStop: () => invoke<Setup>('prepara_stop'),
+  setupWinget: () => invoke<Setup>('prepara_winget'),
+  openPage: (id: string) => invoke<void>('open_page', { id }),
+  freellmState: () => invoke<FreeLlm>('freellm_state'),
+  freellmOpen: () => invoke<void>('freellm_open'),
+  freellmTest: () => invoke<string>('freellm_test'),
   updateState: () => invoke<UpdateState>('update_state'),
   /** Controlla e scarica; una rete che manca finisce in `error`. */
   updateCheck: () => invoke<UpdateState>('update_check'),

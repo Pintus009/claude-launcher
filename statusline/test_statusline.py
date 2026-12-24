@@ -155,7 +155,7 @@ class StatuslineTest(unittest.TestCase):
 
     def test_line_has_colours(self):
         """Modello arancio, quote verdi, poi gialle e rosse: la barra non deve mai diventare in bianco e nero."""
-        for env in ({"COLORTERM": "truecolor"}, {"COLORTERM": "", "WT_SESSION": "x", "NO_COLOR": "1"}):
+        for env in ({"COLORTERM": "truecolor"}, {"COLORTERM": "", "WT_SESSION": "", "NO_COLOR": "1"}):
             r = subprocess.run(CMD, input=json.dumps(self.payload(five=75, week=95, reset=NOW + 9000)).encode(), capture_output=True, env=self.env(**env))
             out = r.stdout.decode("utf-8")
             for color, text in (("232;138;95", "Opus 5.6"), ("108;203;95", "42%"), ("252;225;0", "5h 75%"), ("255;153;164", "sett 95%")):
@@ -266,6 +266,85 @@ class StatuslineTest(unittest.TestCase):
         self.assertIn("· bypass │", self.line(self.payload(), **env))
         os.utime(f, (NOW, NOW))
         self.assertIn("· pianifica │", self.line(self.payload(), **env))
+
+    def test_mode_outside_the_launcher(self):
+        """Senza l'ora di avvio del launcher vale solo una modalità scritta da quando la sessione è aperta."""
+        (self.dir / "mode").mkdir()
+        f = self.dir / "mode" / "sid1"
+        f.write_text("plan", encoding="utf-8")
+        p = self.payload()
+        p["cost"]["total_duration_ms"] = 100_000
+        os.utime(f, (NOW - 500, NOW - 500))
+        self.assertNotIn("pianifica", self.line(p))
+        os.utime(f, (NOW - 50, NOW - 50))
+        self.assertIn("· pianifica │", self.line(p))
+
+    def api(self, ms, sid="sid1", **k):
+        p = self.payload(session_id=sid, **k)
+        p["cost"]["total_api_duration_ms"] = ms
+        return p
+
+    def usage(self, name="usage.json"):
+        return json.loads((self.dir / name).read_text(encoding="utf-8"))
+
+    def test_idle_session_does_not_refresh_the_reading(self):
+        self.line(self.api(0, rl=False))
+        self.line(self.api(900))
+        out = self.line(self.api(900), STATUS_NOW=str(NOW + 720))
+        self.assertIn("(12m fa)", out)
+        self.assertEqual(self.usage()["rl_at"], NOW)
+        self.assertNotIn(" fa)", self.line(self.api(1500), STATUS_NOW=str(NOW + 720)))
+        self.assertEqual(self.usage()["rl_at"], NOW + 720)
+
+    def test_reading_not_lost_when_the_quota_is_not_saved(self):
+        """Quota non salvata: la risposta resta da leggere, non segnata come già vista."""
+        self.line(self.api(0, rl=False))
+        self.line(self.api(900, five=40))
+        (self.dir / "usage.json").unlink()
+        (self.dir / "usage.json").mkdir()  # la scrittura non riesce
+        self.line(self.api(1500, five=5))
+        self.assertEqual(json.loads((self.dir / "api-sid1.json").read_text())["ms"], 900)
+
+    def test_quota_of_the_previous_login_dropped(self):
+        cfg = self.dir / "account"
+        cfg.mkdir()
+        env = {"CLAUDE_CONFIG_DIR": str(cfg)}
+        login = lambda u: (cfg / ".claude.json").write_text(json.dumps({"oauthAccount": u and {"accountUuid": u, "organizationUuid": "o"}}), encoding="utf-8")
+        login("uno")
+        self.line(self.api(0, rl=False), **env)
+        self.assertIn("5h 63%", self.line(self.api(900), **env))
+        self.assertNotIn("uno", "".join(f.read_text(encoding="utf-8") for f in self.dir.glob("usage-*.json")))
+        login("due")
+        self.assertIn("5h –", self.line(self.api(0, "sid2", rl=False), **env))
+        self.assertIn("5h –", self.line(self.api(900), **env))  # sessione ferma del vecchio accesso
+        self.assertIn("5h 7%", self.line(self.api(500, "sid2", five=7), **env))
+        # la sessione ferma insiste, con un reset più tardi: dopo la prima risposta del nuovo non deve tornare
+        self.assertIn("5h 7%", self.line(self.api(900, reset=NOW + 4 * 3600), **env))
+        self.assertEqual(json.loads(next(self.dir.glob("usage-*.json")).read_text(encoding="utf-8"))["rate_limits"]["five_hour"]["used_percentage"], 7)
+        (cfg / ".claude.json").write_text("{", encoding="utf-8")  # file a metà: non si butta niente
+        self.assertIn("5h 7%", self.line(self.api(500, "sid2", rl=False), **env))
+        login(None)
+        self.assertIn("5h –", self.line(self.api(0, "sid3", rl=False), **env))
+
+    def test_answers_without_limits_are_noted(self):
+        self.line(self.api(0, rl=False))
+        self.assertNotIn("no_limits", self.usage())
+        self.line(self.api(900, rl=False))
+        self.assertTrue(self.usage()["no_limits"])
+        self.line(self.api(1200))
+        self.assertNotIn("no_limits", self.usage())
+
+    def test_resumed_session_is_not_an_answer(self):
+        """Riprendendo una sessione il tempo API può ripartire da quello di prima: non è una risposta senza limiti."""
+        self.line(self.api(90_000, rl=False))
+        self.assertNotIn("no_limits", self.usage())
+
+    def test_launcher_mode_not_used_by_hand(self):
+        """Modalità scritta in una sessione del launcher, poi ripresa a mano: non vale più."""
+        env = self.env(CLAUDE_LAUNCHER_START="1700000000")
+        subprocess.run([*CMD, "hook"], input=b'{"session_id": "sid1", "permission_mode": "plan"}', env=env, check=True)
+        self.assertIn("pianifica", self.line(self.payload(), CLAUDE_LAUNCHER_START="1700000000"))
+        self.assertNotIn("pianifica", self.line(self.payload()))
 
     def test_bad_input_never_crashes(self):
         for raw in ("", "{", "[]", "null", json.dumps({"rate_limits": {"five_hour": None}}), json.dumps({"context_window": {"used_percentage": -3}})):

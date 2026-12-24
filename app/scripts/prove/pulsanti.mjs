@@ -7,7 +7,7 @@ let bad = 0, n = 0;
 const no = (t, x = '') => { bad++; console.log('NO ', t, x); };
 
 // ---------- comandi ----------
-const rust = src('src-tauri/src/lib.rs') + src('src-tauri/src/update.rs');
+const rust = src('src-tauri/src/lib.rs') + src('src-tauri/src/update.rs') + src('src-tauri/src/prepara.rs') + src('src-tauri/src/barra.rs');
 const reg = new Set(/generate_handler!\[([^\]]+)\]/.exec(rust)[1].split(',').map((x) => x.trim().split('::').pop()).filter(Boolean));
 const asked = new Map([...src('src/lib/api.ts').matchAll(/invoke<.*?>\('(\w+)'(?:, \{([^}]*)\})?\)/g)].map((m) => [m[1], (m[2] ?? '').split(',').map((x) => x.split(':')[0].trim()).filter(Boolean)]));
 const mock = src('scripts/prove/mock.js');
@@ -44,6 +44,10 @@ const VIEWS = {
   'guida': [{}, async (p) => { await p.click(btn('Guida')); }],
   'guida, comandi': [{}, async (p) => { await p.click(btn('Guida')); await p.click('[data-tab="cmds"]', { wait: 300 }); }],
   'guida, terminale': [{}, async (p) => { await p.click(btn('Guida')); await p.click('[data-tab="cmds"]', { wait: 300 }); await p.click(btn('Terminale'), { wait: 200 }); }],
+  'guida, modelli gratuiti': [{ h: 1200 }, async (p) => { await p.click(btn('Guida')); await p.click('[data-tab="models"]', { wait: 300 }); }],
+  'guida, senza FreeLLMAPI': [{ h: 1200, v: { nollm: true } }, async (p) => { await p.click(btn('Guida')); await p.click('[data-tab="models"]', { wait: 300 }); }],
+  'prepara questo PC': [{ h: 1700, v: { ui: { prepare: 'open' }, nowinget: true } }, async () => { await sleep(200); }],
+  'prepara, al lavoro': [{ h: 1700, v: { ui: { prepare: 'open' }, prep: 'meta' } }, async () => { await sleep(200); }],
   'nuovo progetto': [{}, async (p) => { await p.click(btn('Nuovo progetto'), { wait: 350 }); await p.type('prova'); }],
   'nuovo progetto, cartella che c\'è': [{}, async (p) => { await p.click(btn('Nuovo progetto'), { wait: 350 }); await p.type('vecchio'); }],
   'aggiungi account': [{}, async (p) => { await p.click(btn('Impostazioni')); await p.click(btn('Aggiungi account'), { wait: 350 }); await p.type('scuola'); }],

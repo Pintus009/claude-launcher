@@ -35,6 +35,14 @@
   ${EndIf}
 !macroend
 
+; Disinstallando, nelle impostazioni di Claude Code torna la barra che c'era prima. Aggiornando no.
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --togli-barra'
+  ${EndIf}
+!macroend
+
 ; Setup fermato a metà: torna l'exe di prima e, se era un aggiornamento, il launcher si riapre.
 ; Questo file è incluso prima che il modello definisca i suoi nomi e carichi i suoi plugin: qui servono nomi scritti per esteso.
 Function .onInstFailed

@@ -37,17 +37,20 @@ const onSigning = (f: () => void) => { signSubs.add(f); return () => { signSubs.
 const WARN_MIN = 10, WARN_MAX = 1000;
 const Group = ({ title, children }: { title: string; children: ReactNode }) => <section className="set-g"><h2>{title}</h2>{children}</section>;
 
+const BAR_WHAT = 'Contesto, 5 ore e settimana sotto Claude.';
 const barText = (x: Extras | null) => !x ? 'Lettura…'
-  : x.bar === 'yours' ? 'Usi già una tua barra: il launcher non la cambia. I limiti del piano li legge solo dalla sua.'
+  : x.bar === 'off' ? <>Spenta. {BAR_WHAT} Senza, il launcher non può leggere i limiti del piano.{x.error && <span className="fld-err"> In un account è rimasta: {x.error}.</span>}</>
     : x.bar === 'blocked' ? <span className="fld-err">Non parte: {x.error}. Forse la blocca un antivirus.</span>
-      : 'Attiva. Contesto, 5 ore e settimana sotto Claude, nelle sessioni avviate da qui. In una cartella nuova compare dopo che accetti la richiesta di fiducia di Claude Code.';
+      : x.bar === 'hooks' ? <span className="fld-err">Non si vede: gli hook sono spenti nelle impostazioni di Claude Code, e con loro la barra.</span>
+        : x.bar === 'old' ? <span className="fld-err">Questa versione di Claude Code non dà i limiti del piano: aggiornalo con «claude update».</span>
+          : <>{BAR_WHAT} {x.outside ? 'C\'è in tutte le sessioni nel terminale. Spegnendola torna quella che avevi.' : 'C\'è nelle sessioni avviate da qui.'} In una cartella nuova compare dopo che accetti la richiesta di fiducia.{x.error && <span className="fld-err"> {x.outside ? 'In un altro account no' : 'Fuori dal launcher no'}: {x.error}.</span>}</>;
 const FLA_WHAT = 'Claude affida i compiti facili a modelli gratuiti. I testi e i file allegati vanno a servizi di terzi.';
 const flaText = (x: Extras | null) => !x ? 'Lettura…'
   : x.fla === 'wired' ? 'Già collegato dalle impostazioni di Claude Code.'
     : x.missing.length ? <>{FLA_WHAT} {x.fla === 'on' ? 'È acceso, ma manca' : 'Per usarlo serve'}: {x.missing.join('; ')}.</> : FLA_WHAT;
 
 export function SettingsPage() {
-  const { db, ui, paths, account, claude, gone, updateDb, updateUi, toast, switchAccount, reloadAll, setClaude, confirm } = useApp();
+  const { db, ui, paths, account, claude, gone, updateDb, updateUi, toast, switchAccount, reloadAll, setClaude, go, confirm } = useApp();
   const workspace = db.settings.workspace || paths?.workspace || '';
   const accounts = db.settings.accounts ?? [];
   const lang = replyLangOf(ui);
@@ -68,6 +71,19 @@ export function SettingsPage() {
     if (flaBusy) return;
     setFlaBusy(true);
     try { setExtras(await api.setFla(on)); toast(on ? 'fla acceso: vale dalla prossima sessione' : 'fla spento'); } catch (e) { toast(String(e), 'error'); } finally { setFlaBusy(false); }
+  };
+  const [barBusy, setBarBusy] = useState(false);
+  const setBar = async (on: boolean) => {
+    if (barBusy) return;
+    setBarBusy(true);
+    try {
+      // prima la preferenza: se non si salva, all'avvio di una sessione la barra tornerebbe com'era
+      if (!await updateUi({ bar: on })) { void updateUi({ bar: !on }); toast('Scelta non salvata: la barra resta com\'era', 'error'); return; }
+      const x = await api.setBar(on);
+      setExtras(x);
+      if (x.error) toast(`Barra non ${on ? 'messa' : 'tolta'} ovunque: ${x.error}`, 'error');
+      else toast(on ? 'Barra accesa: vale dalla prossima sessione' : 'Barra spenta: vale dalla prossima sessione');
+    } catch (e) { toast(String(e), 'error'); } finally { setBarBusy(false); }
   };
   const shell = ui.shell ?? '';
   const hidden = db.settings.hidden;
@@ -119,6 +135,7 @@ export function SettingsPage() {
     if (!ok) return;
     if (account?.id === a.id) await switchAccount('');
     await updateDb((d) => { d.settings.accounts = (d.settings.accounts ?? []).filter((x) => x.id !== a.id); });
+    if (a.dir) api.barForget(a.dir).catch((e) => toast(`Barra di stato non rimessa com'era: ${e}`, 'error'));
   };
   const install = async () => {
     setInstalling(true);
@@ -213,8 +230,19 @@ export function SettingsPage() {
         <Item title="Versione" desc={claude ? (claude.exe ? claude.version ?? 'sconosciuta' : 'Non è installato su questo PC.') : 'Lettura…'}>
           {() => claude && !claude.exe && <Btn kind="primary" className={installing ? 'lavora' : ''} disabled={installing} onClick={() => void install()}>{installing ? 'Installazione…' : 'Installa Claude Code'}</Btn>}
         </Item>
-        <Item title="Barra di stato" desc={barText(extras)}>
-          {() => extras?.bar === 'blocked' && <Btn onClick={() => void api.extras().then(setExtras, () => {})}>Riprova</Btn>}
+        <Item title="Prepara questo PC" desc="Installa Git, Node.js, FreeLLMAPI, gli strumenti di design e il resto. Mostra che cosa c'è già.">
+          {() => <Btn onClick={() => go('prepare')}>Apri</Btn>}
+        </Item>
+        <Item field title="Barra di stato" desc={barText(extras)}>
+          {(a) => (
+            <>
+              {extras?.bar === 'blocked' && <Btn kind="ghost" onClick={() => void api.extras().then(setExtras, () => {})}>Riprova</Btn>}
+              {extras && <Switch checked={ui.bar !== false} onChange={(v) => void setBar(v)} label="Barra di stato" hideLabel id={a.id} describedBy={a.describedBy} />}
+            </>
+          )}
+        </Item>
+        <Item title="Chiavi dei modelli gratuiti" desc="Guida passo per passo, un fornitore alla volta.">
+          {() => <Btn onClick={() => go('help', 'models')}>Apri la guida</Btn>}
         </Item>
         <Item field title="Delega a FreeLLMAPI (fla)" desc={flaText(extras)}>
           {(a) => extras && (extras.fla === 'on' || extras.fla === 'off' && !extras.missing.length) && <Switch checked={extras.fla === 'on'} onChange={(v) => void setFla(v)} label="Delega a FreeLLMAPI (fla)" hideLabel id={a.id} describedBy={a.describedBy} />}

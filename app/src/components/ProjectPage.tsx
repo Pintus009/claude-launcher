@@ -96,6 +96,7 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
     p.launch = { ...(p.launch ?? {}), ...patch, ...(patch.model && { speed: 'standard' }) }; // Fast costa: cambiando modello si riaccende solo a mano
   });
 
+  const opening = useRef<Record<string, number>>({}); // ultimo avvio per sessione, anche senza Windows Terminal
   const busy = useRef(false); // un doppio clic o un tasto tenuto premuto avviano una sola sessione
   const run = useCallback(async (o: RunOpts) => {
     if (busy.current) return;
@@ -111,7 +112,7 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
     depart(btn ?? null);
     ring(stop);
     try {
-      await api.launch({
+      const { wt, bar } = await api.launch({
         path,
         session: o.session ?? null,
         model: c.model,
@@ -130,9 +131,12 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
         newId,
         window: windowName(id, at),
       });
-      toast(o.fork ? 'Copia aperta in Windows Terminal' : o.session ? 'Ripresa in Windows Terminal' : 'Avviata in Windows Terminal');
+      opening.current[id] = at;
+      const where = wt ? 'in Windows Terminal' : ui.shell ? 'in PowerShell. Per il riquadro sotto serve Windows Terminal' : 'in PowerShell';
+      toast(`${o.fork ? 'Copia aperta' : o.session ? 'Ripresa' : 'Avviata'} ${where}`);
+      if (bar) toast(`Sessione senza barra di stato e limiti: ${bar}. Vedi Impostazioni`, 'error');
       const opened = Object.entries({ ...(ui.opened ?? {}), [id]: at }).sort((a, b) => b[1] - a[1]).slice(0, KEEP_OPENED);
-      updateUi({ opened: Object.fromEntries(opened) });
+      if (wt) updateUi({ opened: Object.fromEntries(opened) }); // la console non ha un nome con cui ritrovarla
       await updateDb((d) => {
         const p = d.projects.find((x) => x.path === path);
         if (p) {
@@ -159,7 +163,7 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
     // la stessa conversazione aperta due volte può perdere messaggi: prima si chiede
     resume: (s) => {
       if (live.byId.has(s.id)) setOpenAsk(s);
-      else if (Date.now() - (ui.opened?.[s.id] ?? 0) < OPENING) toast('Si sta già aprendo in Windows Terminal', 'info');
+      else if (Date.now() - Math.max(ui.opened?.[s.id] ?? 0, opening.current[s.id] ?? 0) < OPENING) toast('Si sta già aprendo', 'info');
       else start(s, false);
     },
     fork: (s) => start(s, true),

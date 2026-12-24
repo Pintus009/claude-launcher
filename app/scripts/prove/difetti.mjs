@@ -24,7 +24,34 @@ const T = {
     await p.click('.sessions .field'); await p.type('hook'); await p.key('Enter', { wait: 250 }); await p.click('[data-tab="startup"]'); await p.click('.cat:nth-of-type(4) .cat-h'); await p.click('[data-tab="sessions"]');
     ok('ricerca', (await p.js(`document.querySelector('.sessions .field').value`)) === 'hook' && (await p.js(`document.querySelectorAll('.sessions .stop').length`)) === 3); await p.click('[data-tab="startup"]'); ok('categoria', await p.js(`document.querySelector('.cat:nth-of-type(4) .cat-h').getAttribute('aria-expanded')==='true'`)); return p; },
   'limiti vecchi': async () => { const p = await b.page({ w: 1000, h: 700, v: { at: 3 * 3600 } }); ok('ora in vista', await p.js(`(()=>{const e=document.querySelector('.lim-at');return e.offsetParent!==null&&e.textContent})()`) === 'letti 3 h fa', await p.js(`document.querySelector('.limits').innerText`)); return p; },
-  'senza indicatore': async () => { const p = await b.page({ v: { lim: 'none' } }); ok('dice perché', (await p.js(`document.querySelector('.limits').innerText`)).includes('vedi Barra di stato in Impostazioni')); return p; },
+  'barra di stato': async () => {
+    const setting = async (p) => { await p.click(btn('Impostazioni')); await sleep(200); };
+    const item = `[...document.querySelectorAll('.set-t')].find(e=>e.textContent.startsWith('Barra di stato')).parentElement`;
+    let p = await b.page({ v: { barnews: { set: true, error: null } } }); await sleep(200);
+    ok('dice che è stata messa', (await toast(p)).some((t) => t.includes('attiva in tutte le sessioni')), await toast(p));
+    await setting(p); ok('accesa ovunque', (await p.js(`${item}.innerText`)).includes('in tutte le sessioni nel terminale'));
+    await p.click(`(${item}.querySelector('[role=switch], input'))`, { wait: 200 });
+    ok('spenta', (await calls(p, 'set_bar'))[0]?.on === false && (await p.js(`${item}.innerText`)).includes('Spenta.'), await p.js(`${item}.innerText`));
+    p = await b.page({ v: { barerr: 'C:\\\\x\\\\settings.json è bloccato' } }); await setting(p); await p.click(`(${item}.querySelector('[role=switch], input'))`, { wait: 200 });
+    ok('non tolta: lo dice', (await toast(p)).some((t) => t.startsWith('Barra non tolta ovunque')) && !(await toast(p)).some((t) => t.startsWith('Barra spenta')) && (await p.js(`${item}.innerText`)).includes('è rimasta'), await toast(p));
+    p = await b.page({ v: { bar: 'blocked' } }); await p.click('.go-new', { wait: 300 });
+    ok('avvio senza barra', (await toast(p)).some((t) => t.startsWith('Sessione senza barra')), await toast(p));
+    p = await b.page({ v: { nowt: true, live: false } }); await p.click('.go-new', { wait: 300 });
+    ok('senza Windows Terminal', (await toast(p)).some((t) => t.startsWith('Avviata in PowerShell')), await toast(p));
+    p = await b.page({ v: { nowt: true, live: false, ui: { opened: {} } } }); await p.click('.go-last', { wait: 1000 }); await p.click('.go-last', { wait: 300 });
+    ok('senza Windows Terminal non si apre due volte', (await p.js('window.__launches.length')) === 1, await toast(p));
+    p = await b.page({ v: { agg: 'pronto' } }); await p.js(`window.__emit('update')`); await sleep(200); await p.js(`window.__emit('update')`); await sleep(200);
+    ok('versione pronta, una volta', (await toast(p)).filter((t) => t.includes('è pronta')).length === 1, await toast(p));
+    return p;
+  },
+  'senza limiti': async () => {
+    let p;
+    for (const [lim, text] of [['off', 'accendi la Barra di stato'], ['blocked', 'è bloccata'], ['hooks', 'hook di Claude Code sono spenti'], ['old', 'aggiorna Claude Code'], ['plan', 'Pro, Max e Ultra'], ['never', 'dopo la prima risposta']]) {
+      p = await b.page({ v: { lim } });
+      ok(`${lim}: dice perché`, (await p.js(`document.querySelector('.limits').innerText`)).includes(text));
+    }
+    return p;
+  },
   'quota azzerata': async () => { const p = await b.page({ v: { lim: 'exp' } }); ok('testo', (await p.js(`document.querySelector('.limits').innerText`)).includes('in attesa di un nuovo dato')); return p; },
   'doppia ripresa': async () => { const p = await b.page({ v: { live: false } }); await p.click('.go-last', { wait: 1000 }); await p.click('.go-last', { wait: 200 }); const l = await p.js('window.__launches.length'); ok('un solo avvio', l === 1 && (await toast(p)).some((t) => t.includes('già aprendo')), [l, await toast(p)]); return p; },
   'progetto nascosto': async () => { const p = await b.page({ v: { settings: { hidden: ['C:\\Users\\mario\\Progetti\\Catalogo libri'] } } }); await p.click('.live-btn.waiting', { wait: 150 }); const s = (await calls(p, 'save_prefs')).pop()?.prefs?.ui?.selected ?? ''; ok('non diventa la scelta', !s.includes('Catalogo'), s); return p; },

@@ -13,7 +13,18 @@ from pathlib import Path
 CACHE = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "statusline" / "cache"
 FREELLM_DB = Path(os.environ.get("FREELLM_DB") or Path(os.environ.get("APPDATA", "")) / "FreeLLMAPI" / "freeapi.db")
 FREELLM_STATE = Path(os.environ.get("FREELLM_STATE") or Path.home() / ".claude" / "freellm" / "state")
-FREELLM_BASE = os.environ.get("FREELLM_BASE") or "http://127.0.0.1:31415"
+
+
+def freellm_port():
+    """Se 31415 è occupata FreeLLMAPI ne prende un'altra e la scrive in config.json."""
+    try:
+        cfg = json.loads((Path(os.environ.get("APPDATA", "")) / "FreeLLMAPI" / "config.json").read_text(encoding="utf-8"))
+        return int(cfg.get("port") or 31415)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 31415
+
+
+FREELLM_BASE = os.environ.get("FREELLM_BASE") or f"http://127.0.0.1:{freellm_port()}"
 
 
 def write_json(path, data):

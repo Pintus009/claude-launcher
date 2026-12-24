@@ -90,7 +90,7 @@ if (run('git', ['rev-parse', 'HEAD'], { cwd: root }) !== run('git', ['rev-parse'
 if (run('gh', ['release', 'view', tag, '--repo', REPO, '--json', 'tagName'], { maybe: true, stdio: ['ignore', 'pipe', 'ignore'] })) stop(`la ${tag} c'è già: serve un numero nuovo`);
 
 // ---------- setup firmato ----------
-run('node', ['scripts/pacchetto.mjs', '--ci', '--config', 'src-tauri/firma.conf.json'], { stdio: 'inherit', env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '' } });
+run('node', ['scripts/pacchetto.mjs', '--ci', '--config', 'src-tauri/firma.conf.json'], { stdio: 'inherit', env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', SENZA_CONFIGURAZIONE: '1' } });
 const built = join(app, 'src-tauri', 'target', 'release', 'bundle', 'nsis', `Claude Launcher_${V}_x64-setup.exe`);
 const setup = readFileSync(built), signature = readFileSync(built + '.sig', 'utf8').trim();
 checkSignature(setup, signature);

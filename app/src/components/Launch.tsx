@@ -1,7 +1,7 @@
 // Avvio: percorso e limiti del piano, i due pulsanti, le opzioni sempre in vista e una riga che spiega quella sotto il mouse.
 import { useCallback, useEffect, useState } from 'react';
 import { Code20Regular, FolderOpen20Regular, History20Regular, Play20Filled, Window20Regular } from '@fluentui/react-icons';
-import { api, type Account, type LaunchCfg, type Limit, type PlanLimits, type SessionRow } from '../lib/api';
+import { api, type Account, type LaunchCfg, type Limit, type BarWhy, type PlanLimits, type SessionRow } from '../lib/api';
 import { EFFORTS, MODELS, PERMS, SPEEDS, optOf, shownOf, type Opt } from '../lib/options';
 import { ago, fmtDate, fmtTok } from '../lib/format';
 import { liveText, useTick, windowOf } from '../lib/live';
@@ -106,6 +106,15 @@ const resetText = (sec: number | null) => {
 /** Ultima lettura per account: cambiando progetto le barre restano dove sono, si riempiono da zero solo la prima volta. */
 const lastLim = new Map<string, PlanLimits | null>();
 
+/** Perché le quote non ci sono, con che cosa fare. */
+const NO_LIMITS: Record<BarWhy | 'plan', string> = {
+  off: 'Limiti del piano: accendi la Barra di stato in Impostazioni',
+  blocked: 'Limiti del piano non letti: la barra di stato è bloccata, vedi Impostazioni',
+  hooks: 'Limiti del piano non letti: gli hook di Claude Code sono spenti, e con loro la barra di stato',
+  old: 'Per i limiti del piano aggiorna Claude Code',
+  plan: 'Claude Code non ha dato limiti per questo account: li dà con i piani Pro, Max e Ultra',
+};
+
 function Limits() {
   const { account, live } = useApp();
   const who = account?.id ?? '';
@@ -124,8 +133,8 @@ function Limits() {
   }, [load]);
 
   if (lim === undefined) return <div className="limits" />;
-  if (!lim) return <div className="limits"><span className="muted">Limiti del piano non disponibili: vedi Barra di stato in Impostazioni</span></div>;
-  if (lim.at == null) return <div className="limits"><span className="muted">I limiti del piano compaiono dopo la prima risposta di una sessione</span></div>;
+  if (!lim) return <div className="limits"><span className="muted">Limiti del piano non letti</span></div>;
+  if (lim.why || lim.at == null) return <div className="limits"><span className="muted">{lim.why ? NO_LIMITS[lim.why] : 'I limiti del piano compaiono dopo la prima risposta di una sessione'}</span></div>;
   const read = `letti ${readAt(lim.at * 1000)}`;
   const old = Date.now() / 1000 - lim.at > 600; // vecchi di oltre 10 minuti: l'ora della lettura resta sempre in vista
   return (

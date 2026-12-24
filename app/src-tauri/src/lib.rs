@@ -13,6 +13,8 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
+mod barra;
+mod prepara;
 mod update;
 
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -846,7 +848,7 @@ fn runner() -> PathBuf {
     f
 }
 // ---------- barra di stato e fla ----------
-// Ciò che le sessioni avviate da qui trovano già pronto, senza toccare le impostazioni di Claude Code: la barra (claude-stato.exe)
+// Ciò che le sessioni avviate da qui trovano già pronto: la barra (claude-stato.exe; per quelle aperte a mano c'è barra.rs)
 // e, se l'utente lo accende, il comando fla. I file stanno in <dati>/bin, che avvia-claude.ps1 aggiunge al PATH.
 const STATO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/claude-stato.exe"));
 const STATO_EXE: &str = "claude-stato.exe";
@@ -925,12 +927,6 @@ fn path_in(command: &str, name: &str) -> Option<PathBuf> {
         None => PathBuf::from(p),
     })
 }
-/// L'utente (o il progetto) ha già una barra? Non conta la nostra con un percorso che qui non c'è: settings.json copiato da un altro PC.
-fn has_bar(settings: &[Value]) -> bool {
-    settings.iter().filter_map(|s| s["statusLine"]["command"].as_str()).any(|c| {
-        !["statusline/statusline.js", STATO_EXE].iter().any(|n| path_in(c, n).is_some_and(|p| p.is_absolute() && !p.is_file()))
-    })
-}
 /// fla già collegato a mano nelle impostazioni (com'è sul PC dove nasce): hook che salva la modalità, plugin con la riga degli agenti.
 fn fla_wired(settings: &[Value]) -> (bool, bool) {
     let hooks = settings.iter().filter_map(|s| s["hooks"]["UserPromptSubmit"].as_array()).flatten().filter_map(|g| g["hooks"].as_array()).flatten();
@@ -951,14 +947,18 @@ fn session_settings(cfg: &Path, project: &Path) -> Vec<Value> {
 fn managed_settings() -> PathBuf {
     PathBuf::from(std::env::var("ProgramFiles").unwrap_or_default()).join("ClaudeCode").join("managed-settings.json")
 }
-/// Aggiunge a --settings la barra e l'hook che le dice la modalità dei permessi. Con gli hook spenti Claude Code spegne anche la barra.
-fn with_indicator(mut v: Value, exe: &Path, settings: &[Value]) -> Value {
-    if v["disableAllHooks"] == json!(true) || has_bar(settings) {
+/// Da questa versione Claude Code dà alla barra i limiti del piano.
+const LIMITS_MIN: [u32; 3] = [2, 1, 80];
+/// Da questa gli hook accettano `args`: prima "hook" andrebbe perso, e la riga della barra finirebbe in ogni messaggio.
+const HOOK_ARGS_MIN: [u32; 3] = [2, 1, 139];
+/// Aggiunge a --settings la barra e l'hook che le dice la modalità dei permessi. --settings vale più dell'account e del progetto: è
+/// sempre la nostra, anche se /statusline ne ha creata un'altra. Con gli hook spenti Claude Code spegne anche la barra.
+fn with_indicator(mut v: Value, exe: &Path, settings: &[Value], version: &str) -> Value {
+    if v["disableAllHooks"] == json!(true) {
         return v;
     }
-    // Solo il nome: lo trovano nel PATH sia Git Bash sia PowerShell, senza virgolette da interpretare in due modi.
-    v["statusLine"] = json!({ "type": "command", "command": STATO_EXE.trim_end_matches(".exe"), "refreshInterval": 30 });
-    if !fla_wired(settings).0 {
+    v["statusLine"] = json!({ "type": "command", "command": barra::command_or_name(exe), "refreshInterval": 30 });
+    if !fla_wired(settings).0 && at_least(version, HOOK_ARGS_MIN) {
         v["hooks"] = json!({ "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": exe, "args": ["hook"], "timeout": 5 }] }] });
     }
     v
@@ -1002,19 +1002,38 @@ fn fla_missing() -> Vec<&'static str> {
     }
     v
 }
-/// L'utente ha una barra che non è la nostra: le quote non le salva nessuno.
-fn other_bar(settings: &[Value]) -> bool {
-    has_bar(settings) && !settings.iter().filter_map(|s| s["statusLine"]["command"].as_str()).any(|c| c.contains("claude-stato"))
+/// Perché la barra, e con lei i limiti, non c'è: off (spenta qui), blocked, hooks (Claude Code spegne anche lei), old. Altrimenti on.
+fn bar_state(on: bool, ready: bool, settings: &[Value], managed: &Value, version: &str) -> &'static str {
+    let no_hooks = settings.iter().rev().find_map(|s| s["disableAllHooks"].as_bool()) == Some(true)
+        || ["disableAllHooks", "allowManagedHooksOnly"].iter().any(|k| managed[k] == json!(true));
+    if !on {
+        "off"
+    } else if !ready {
+        "blocked"
+    } else if no_hooks {
+        "hooks"
+    } else if !version.is_empty() && !at_least(version, LIMITS_MIN) {
+        "old"
+    } else {
+        "on"
+    }
 }
-/// Barra e fla per Impostazioni. bar: on, yours (ne ha già una), blocked. fla: wired (collegato a mano), on, off.
+fn bar_now(on: bool, settings: &[Value]) -> (&'static str, Option<String>) {
+    let ready = stato_ready();
+    (bar_state(on, ready.is_ok(), settings, &read_json(&managed_settings()).unwrap_or(Value::Null), &cli().version), ready.err())
+}
+/// Barra e fla per Impostazioni. bar: bar_state; outside: c'è anche nelle sessioni aperte a mano. fla: wired (collegato a mano), on, off.
 #[tauri::command(async)]
 fn extras() -> Value {
+    extras_for(barra::on().unwrap_or(true))
+}
+fn extras_for(on: bool) -> Value {
     let settings: Vec<Value> = read_json(&claude_dir().join("settings.json")).into_iter().collect();
-    let ready = stato_ready();
-    let bar = if other_bar(&settings) { "yours" } else if ready.is_ok() { "on" } else { "blocked" };
+    let (bar, blocked) = bar_now(on, &settings);
+    let outside = settings.iter().filter_map(|s| s["statusLine"]["command"].as_str()).any(barra::alive);
     let wired = fla_wired(&settings);
     let fla = if wired.0 || wired.1 { "wired" } else if fla_on() { "on" } else { "off" };
-    json!({ "bar": bar, "error": ready.err(), "fla": fla, "missing": if fla == "wired" { vec![] } else { fla_missing() } })
+    json!({ "bar": bar, "outside": outside, "error": blocked.or_else(barra::error), "fla": fla, "missing": if fla == "wired" { vec![] } else { fla_missing() } })
 }
 /// Accende fla (ne scrive i file) o lo spegne (toglie solo quelli: i lavori in jobs restano).
 #[tauri::command(async)]
@@ -1043,9 +1062,12 @@ fn fla_on() -> bool {
 fn fla_place() -> Result<(), String> {
     FLA.into_iter().try_for_each(|(f, b)| place(&fla_dir().join(f), b).map_err(|e| format!("{f}: {e}")))
 }
-/// All'apertura del launcher: barra pronta, fla aggiornato se è acceso.
+/// All'apertura del launcher: barra pronta e collegata, fla aggiornato se è acceso.
 fn refresh_extras() {
     let _ = stato_ready();
+    if let Some(on) = barra::on() {
+        barra::sync(on);
+    }
     if fla_on() {
         let _ = fla_place();
     } else if open_sessions().is_empty() {
@@ -1337,8 +1359,9 @@ fn wt_line(claude_profile: bool, tab: &Tab, dir: &str, claude: &str, shell: Opti
     l
 }
 
+/// { wt: aperta in Windows Terminal o nella console, bar: perché la barra non parte }.
 #[tauri::command(async)]
-fn launch(opts: LaunchOpts) -> Result<(), String> {
+fn launch(opts: LaunchOpts) -> Result<Value, String> {
     if !Path::new(&opts.path).is_dir() {
         return Err(format!("La cartella non c'è (disco scollegato o cartella spostata): {}", opts.path));
     }
@@ -1353,9 +1376,17 @@ fn launch(opts: LaunchOpts) -> Result<(), String> {
     let user_settings = with_project_settings(read_json(&cfg_dir.join("settings.json")), Path::new(&opts.path));
     let settings = session_settings(&cfg_dir, Path::new(&opts.path));
     let mut v = settings_json(&opts, &user_settings);
-    // se la barra non parte la sessione si apre lo stesso, senza
-    if let Ok(exe) = stato_ready() {
-        v = with_indicator(v, &exe, &settings);
+    // se la barra non parte la sessione si apre lo stesso, senza, e l'interfaccia lo dice
+    let mut no_bar = None;
+    let bar = barra::on();
+    if bar != Some(false) {
+        match stato_ready() {
+            Ok(exe) => v = with_indicator(v, &exe, &settings, &cli().version),
+            Err(e) => no_bar = Some(e),
+        }
+        if bar.is_some() {
+            barra::sync(true);
+        }
     }
     // --settings solo se serve qualcosa
     let settings_path = if v.as_object().is_some_and(|o| !o.is_empty()) { Some(settings_file(&v)?) } else { None };
@@ -1373,6 +1404,10 @@ fn launch(opts: LaunchOpts) -> Result<(), String> {
         let d = d.to_string_lossy();
         let d = d.trim_end_matches('\\');
         s.push_str(&format!(" -ConfigDir \"{}\"", d));
+    }
+    // lo stesso claude.exe di cui il launcher conosce versione e modalità
+    if let Ok(exe) = claude_exe() {
+        s.push_str(&format!(" -Exe \"{}\"", exe.display()));
     }
     // solo per l'indicatore: a Claude Code lo dice --settings
     if opts.ultracode {
@@ -1407,14 +1442,14 @@ fn launch(opts: LaunchOpts) -> Result<(), String> {
         c.raw_arg(wt_line(wt_claude_profile(), &tab, &dir, &s, shell.as_deref()));
     }
     if c.spawn().is_ok() {
-        return Ok(());
+        return Ok(json!({ "wt": true, "bar": no_bar }));
     }
 
     let mut c = Command::new("powershell.exe");
     clean(&mut c);
     #[cfg(windows)]
     c.raw_arg(&s).creation_flags(NEW_CONSOLE);
-    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+    c.spawn().map(|_| json!({ "wt": false, "bar": no_bar })).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1545,7 +1580,14 @@ fn account_create(name: String, copy: bool) -> Result<Value, String> {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         if copy {
             let src = default_claude_dir();
-            if let Some(v) = read_json(&src.join("settings.json")) {
+            if let Some(mut v) = read_json(&src.join("settings.json")) {
+                let bar = barra::original(&src, &v["statusLine"]);
+                if let Some(o) = v.as_object_mut() {
+                    o.shift_remove("statusLine");
+                    if !bar.is_null() {
+                        o.insert("statusLine".into(), bar);
+                    }
+                }
                 let _ = fs::write(dir.join("settings.json"), serde_json::to_string_pretty(&sanitize_settings(v)).unwrap_or_default());
             }
             copy_claude_md(&src, &dir);
@@ -1554,6 +1596,7 @@ fn account_create(name: String, copy: bool) -> Result<Value, String> {
             }
         }
     }
+    barra::put_new(&dir);
     Ok(json!({ "id": s, "name": name.trim(), "dir": dir }))
 }
 
@@ -1656,18 +1699,23 @@ async fn install_claude() -> Result<Value, String> {
     .map_err(|e| e.to_string())?
 }
 // ---------- CLI di Claude Code: plugin, connettori, wiki ----------
-/// claude.exe scelto come in avvia-claude.ps1, così versione e account sono quelli delle sessioni. Si ricorda il risultato
-/// e cerca di nuovo se non l'aveva trovato o se il file non c'è più (installato o aggiornato col launcher aperto).
+/// claude.exe delle sessioni, delle versioni e degli account; avvia-claude.ps1 lo riceve da qui. Si ricorda, e si sceglie di nuovo
+/// quando una copia arriva, cambia o sparisce: si può installare o aggiornare con il launcher aperto.
 fn claude_exe() -> Result<PathBuf, String> {
-    static EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
+    type Seen = (std::time::Instant, Vec<(PathBuf, u64)>, Option<PathBuf>);
+    static EXE: Mutex<Option<Seen>> = Mutex::new(None);
     let mut g = EXE.lock().unwrap();
-    if !g.as_ref().is_some_and(|p| p.is_file()) {
-        *g = find_claude_exe();
+    let recent = g.as_ref().is_some_and(|(at, _, p)| at.elapsed() < Duration::from_secs(3) && p.as_ref().is_some_and(|p| p.is_file()));
+    if !recent {
+        let found = claude_copies();
+        let old = g.take().filter(|(_, l, _)| *l == found).map(|(_, _, p)| p);
+        let exe = old.unwrap_or_else(|| pick_claude(found.iter().map(|(p, _)| p.clone()).collect()));
+        *g = Some((std::time::Instant::now(), found, exe));
     }
-    g.clone().ok_or_else(|| "Claude Code non trovato. Installalo da PowerShell: irm https://claude.ai/install.ps1 | iex".to_string())
+    g.as_ref().and_then(|(_, _, p)| p.clone()).ok_or_else(|| "Claude Code non trovato. Installalo da PowerShell: irm https://claude.ai/install.ps1 | iex".to_string())
 }
-/// Stesso ordine di avvia-claude.ps1: copia dell'app desktop con la data più recente, poi installazione nativa, poi PATH.
-fn find_claude_exe() -> Option<PathBuf> {
+/// Le copie di Claude Code con la loro data: app desktop (la più recente per prima), installazione nativa, PATH.
+fn claude_copies() -> Vec<(PathBuf, u64)> {
     let mut roots: Vec<PathBuf> = claude_pkg_roots().into_iter().map(|r| r.join("claude-code")).collect();
     roots.push(PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Claude").join("claude-code"));
     let mut found = vec![];
@@ -1675,7 +1723,33 @@ fn find_claude_exe() -> Option<PathBuf> {
         walk(&r, 6, &mut found, &|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("claude.exe")));
     }
     let native = home().join(".local").join("bin").join("claude.exe");
-    found.into_iter().max_by_key(|p| mtime(p)).or_else(|| Some(native).filter(|p| p.is_file())).or_else(|| in_path("claude.exe"))
+    found.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
+    found.extend(Some(native).filter(|p| p.is_file()));
+    found.extend(in_path("claude.exe"));
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|p| seen.insert(norm(&p.to_string_lossy())));
+    found.into_iter().map(|p| { let at = mtime(&p); (p, at) }).collect()
+}
+/// La versione più alta: una copia dimenticata dall'app desktop può essere troppo vecchia per la barra e per i limiti. A parità
+/// vale l'ordine di claude_copies.
+fn pick_claude(mut found: Vec<PathBuf>) -> Option<PathBuf> {
+    if found.len() < 2 {
+        return found.pop();
+    }
+    // l'app desktop tiene ogni versione in una cartella col suo numero; alle altre si chiede
+    newest(found.into_iter().map(|p| {
+        let named = p.ancestors().skip(1).filter_map(|d| version_of(&d.file_name()?.to_string_lossy())).next();
+        let v = named.or_else(|| version_of(exec(&p.to_string_lossy(), &["--version"])?.split_whitespace().next()?));
+        (p, v)
+    }).collect())
+}
+/// "2.1.354" -> [2, 1, 354].
+fn version_of(s: &str) -> Option<[u32; 3]> {
+    s.split('.').map(|x| x.parse().ok()).collect::<Option<Vec<u32>>>()?.try_into().ok()
+}
+/// Il primo con la versione più alta; chi non la dice viene dopo.
+fn newest(v: Vec<(PathBuf, Option<[u32; 3]>)>) -> Option<PathBuf> {
+    v.into_iter().rev().max_by_key(|(_, n)| *n).map(|(p, _)| p)
 }
 const WIKI_DOCS: [(&str, &str); 3] = [
     ("commands", "commands"),
@@ -2401,19 +2475,25 @@ mod win {
     }
     /// Variabile d'ambiente salvata in Windows, non quella ereditata: dell'utente, poi del PC.
     pub fn saved_env(name: &str) -> Option<String> {
+        reg_env(true, name).or_else(|| reg_env(false, name))
+    }
+    /// PATH salvato in Windows: dell'utente e del PC.
+    pub fn saved_path() -> (String, String) {
+        (reg_env(true, "Path").unwrap_or_default(), reg_env(false, "Path").unwrap_or_default())
+    }
+    fn reg_env(user: bool, name: &str) -> Option<String> {
         const TEXT: u32 = 2; // RRF_RT_REG_SZ: solo testo, con le %VARIABILI% già espanse
         const USER: i32 = 0x8000_0001u32 as i32;
         const MACHINE: i32 = 0x8000_0002u32 as i32;
         let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let name = w(name);
-        [(USER, "Environment"), (MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")].into_iter().find_map(|(root, key)| {
-            let (key, mut b) = (w(key), vec![0u16; 4096]);
-            let mut size = (b.len() * 2) as u32;
-            // SAFETY: stringhe terminate da zero; Windows scrive al massimo `size` byte, quanti ne ha il buffer.
-            let r = unsafe { RegGetValueW(root as isize as Handle, key.as_ptr(), name.as_ptr(), TEXT, std::ptr::null_mut(), b.as_mut_ptr().cast(), &mut size) };
-            let s = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]);
-            (r == 0 && !s.trim().is_empty()).then_some(s)
-        })
+        let (root, key) = if user { (USER, "Environment") } else { (MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment") };
+        // 32767 caratteri: il massimo per una variabile d'ambiente
+        let (key, name, mut b) = (w(key), w(name), vec![0u16; 32768]);
+        let mut size = (b.len() * 2) as u32;
+        // SAFETY: stringhe terminate da zero; Windows scrive al massimo `size` byte, quanti ne ha il buffer.
+        let r = unsafe { RegGetValueW(root as isize as Handle, key.as_ptr(), name.as_ptr(), TEXT, std::ptr::null_mut(), b.as_mut_ptr().cast(), &mut size) };
+        let s = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]);
+        (r == 0 && !s.trim().is_empty()).then_some(s)
     }
     /// Titolo della finestra in primo piano.
     pub fn front_title() -> String {
@@ -2455,6 +2535,9 @@ mod win {
     }
     pub fn saved_env(_: &str) -> Option<String> {
         None
+    }
+    pub fn saved_path() -> (String, String) {
+        Default::default()
     }
 }
 
@@ -2653,7 +2736,8 @@ fn limit(w: &Value, now: u64) -> Value {
     }
 }
 /// Quote salvate dall'indicatore (claude-stato.exe) per la cartella `account`: usage.json è del predefinito, gli altri file dicono di chi sono.
-fn snapshot(cache: &Path, account: &str, default: bool) -> Value {
+/// `who`: impronta dell'accesso di adesso (None = non si sa). Se le quote sono di un altro accesso non valgono.
+fn snapshot(cache: &Path, account: &str, default: bool, who: Option<&str>) -> Value {
     if default {
         read_json(&cache.join("usage.json"))
     } else {
@@ -2661,29 +2745,45 @@ fn snapshot(cache: &Path, account: &str, default: bool) -> Value {
             .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("usage-")))
             .filter_map(|p| read_json(&p)).find(|j| j["dir"].as_str().is_some_and(|d| norm(d) == norm(account)))
     }
+    .filter(|j| who.is_none_or(|w| j["who"].as_str().is_none_or(|x| x == w)))
     .unwrap_or(Value::Null)
 }
-fn limits_from(cache: &Path, account: &str, default: bool, now: u64) -> Value {
-    let snap = snapshot(cache, account, default);
+fn limits_from(snap: &Value, now: u64) -> Value {
     let rl = &snap["rate_limits"];
     json!({ "fiveHour": limit(&rl["five_hour"], now), "sevenDay": limit(&rl["seven_day"], now), "at": if rl.is_object() { snap["rl_at"].as_f64().map(|t| t as u64) } else { None } })
 }
-/// null se le quote non arriveranno: le salva la barra di stato, che qui non parte o è di altri.
+/// Con `why` se le quote non ci sono: bar_state, oppure plan (Claude ha risposto senza darle: solo Pro, Max e Ultra le hanno).
 #[tauri::command(async)]
 fn plan_limits() -> Value {
-    let (me, default) = snapshot_owner();
-    let v = limits_from(&here().join("statusline").join("cache"), &me, default, ms(SystemTime::now()) / 1000);
-    let settings: Vec<Value> = read_json(&claude_dir().join("settings.json")).into_iter().collect();
-    if v["at"].is_null() && (other_bar(&settings) || stato_ready().is_err()) {
-        return Value::Null;
+    let snap = snapshot_now();
+    let mut v = limits_from(&snap, ms(SystemTime::now()) / 1000);
+    let (five, week) = (v["fiveHour"].is_null(), v["sevenDay"].is_null());
+    // anche quando le ultime sono scadute: se la barra non c'è, di nuove non ne arrivano
+    if five || week {
+        let settings: Vec<Value> = read_json(&claude_dir().join("settings.json")).into_iter().collect();
+        let (state, _) = bar_now(barra::on().unwrap_or(true), &settings);
+        v["why"] = if state != "on" { json!(state) } else if five && week && snap["no_limits"] == json!(true) { json!("plan") } else { Value::Null };
     }
     v
 }
-/// Cartella dell'account scelto e se è quella predefinita. Come nell'indicatore: solo ~/.claude usa usage.json.
-fn snapshot_owner() -> (String, bool) {
-    let me = claude_dir().to_string_lossy().to_string();
-    let default = norm(&me) == norm(&home().join(".claude").to_string_lossy());
+/// Cartella dell'account scelto e se è quella predefinita. Come nell'indicatore: percorso completo, e solo ~/.claude usa usage.json.
+fn snapshot_owner(dir: &Path, home: &Path) -> (String, bool) {
+    let full = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_string();
+    let me = full(dir);
+    let default = norm(&me) == norm(&full(&home.join(".claude")));
     (me, default)
+}
+/// Impronta dell'accesso salvato in questa cartella, uguale a quella dell'indicatore (who in stato/src/main.rs).
+fn who_in(dir: &Path) -> Option<String> {
+    let a = &read_json(&dir.join(".claude.json"))?["oauthAccount"];
+    let Some(id) = a["accountUuid"].as_str() else { return Some(String::new()) };
+    Some(format!("{:016x}", fnv1a_64(&format!("{id}/{}", a["organizationUuid"].as_str().unwrap_or("")))))
+}
+fn snapshot_now() -> Value {
+    // .claude.json sta nella cartella dell'account solo se CLAUDE_CONFIG_DIR è impostata, altrimenti accanto a .claude
+    let set = account().lock().unwrap().is_some() || std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty());
+    let (me, default) = snapshot_owner(&claude_dir(), &home());
+    snapshot(&here().join("statusline").join("cache"), &me, default, who_in(&if set { claude_dir() } else { home() }).as_deref())
 }
 
 // ---------- modalità non disponibili ----------
@@ -2874,8 +2974,7 @@ fn modes(app: tauri::AppHandle, path: Option<String>) -> Vec<Value> {
     files.push(managed_settings());
     let settings: Vec<Value> = files.iter().filter_map(|f| read_json(f)).collect();
     let doc = |k: &str| read_text_file(&docs_dir().join(format!("{k}.md"))).unwrap_or_default();
-    let (me, default) = snapshot_owner();
-    let snap = snapshot(&here().join("statusline").join("cache"), &me, default);
+    let snap = snapshot_now();
     hidden_modes(&ModeFacts {
         cli: &cli(),
         settings: &settings,
@@ -2968,17 +3067,23 @@ fn open_main(app: &tauri::AppHandle) {
         std::thread::sleep(Duration::from_secs(5));
         ready(w);
     });
-    let handle = app.clone();
+    let (handle, handle2) = (app.clone(), app.clone());
     std::thread::spawn(move || watch_sessions(handle));
     // cerca subito claude.exe (lancia --version): i comandi di account lo trovano pronto
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         let _ = claude_exe();
         refresh_extras();
+        let _ = handle2.emit("bar", ());
     });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // lo chiama il disinstallatore, prima di togliere i file: nelle impostazioni di Claude Code torna la barra di prima
+    if std::env::args().nth(1).as_deref() == Some("--togli-barra") {
+        let _ = barra::take_all();
+        return;
+    }
     drop_session_env();
     let Some(only) = win::Only::claim(&format!("Local\\ClaudeLauncher-{:016x}", fnv1a_64(&norm(&here().to_string_lossy())))) else { return };
     drop_account_env();
@@ -3004,7 +3109,9 @@ pub fn run() {
             sync_db, save_db, load_prefs, save_prefs, warnings, shells, paths, new_project, summaries, project_info, list_sessions, search_sessions,
             startup_info, skills, launch, open_code, open_dir, wiki_docs, modes,
             set_account, account_create, account_status, account_login, account_logout, claude_info, install_claude,
-            open_sessions, focus_session, plan_limits, extras, set_fla, paint_caption, ready,
+            open_sessions, focus_session, plan_limits, extras, set_fla, barra::set_bar, barra::bar_forget, barra::bar_news, paint_caption, ready,
+            prepara::prepara_state, prepara::prepara_start, prepara::prepara_stop, prepara::prepara_winget,
+            prepara::open_page, prepara::freellm_state, prepara::freellm_open, prepara::freellm_test,
             update::update_state, update::update_check, update::update_now, update::update_ok, update::update_page
         ])
         .run(tauri::generate_context!())
@@ -3493,11 +3600,24 @@ mod tests {
         let win = |p: f64, r: u64| json!({ "used_percentage": p, "resets_at": r });
         fs::write(dir.join("usage.json"), json!({ "rl_at": 90.5, "rate_limits": { "five_hour": win(60.4, 200), "seven_day": win(47.0, 99) } }).to_string()).unwrap();
         fs::write(dir.join("usage-ab12.json"), json!({ "dir": "c:\\users\\x\\.claude-lavoro", "rl_at": 80, "rate_limits": { "five_hour": win(5.0, 300) } }).to_string()).unwrap();
-        let d = limits_from(&dir, "", true, 100);
-        assert_eq!(d, json!({ "fiveHour": { "pct": 60.4, "reset": 200 }, "sevenDay": null, "at": 90 })); // la settimana è scaduta
-        let l = limits_from(&dir, "C:\\Users\\x\\.claude-lavoro", false, 100);
+        let read = |account: &str, default, who: Option<&str>| limits_from(&snapshot(&dir, account, default, who), 100);
+        assert_eq!(read("", true, None), json!({ "fiveHour": { "pct": 60.4, "reset": 200 }, "sevenDay": null, "at": 90 })); // la settimana è scaduta
+        let l = read("C:\\Users\\x\\.claude-lavoro", false, None);
         assert_eq!((l["fiveHour"]["pct"].as_f64(), l["at"].as_u64()), (Some(5.0), Some(80)));
-        assert_eq!(limits_from(&dir, "C:\\altro", false, 100)["at"], Value::Null);
+        assert_eq!(read("C:\\altro", false, None)["at"], Value::Null);
+        // la cartella scritta con '/' è la stessa
+        let home = Path::new("C:\\Users\\x");
+        let (me, default) = snapshot_owner(Path::new("C:/Users/x/.claude-lavoro/"), home);
+        assert!(!default && read(&me, default, None)["at"] == json!(80));
+        assert!(snapshot_owner(Path::new("C:/Users/x/.claude"), home).1);
+        // quote di un altro accesso nella stessa cartella: non valgono. Senza impronta (file di prima) sì
+        fs::write(dir.join("usage.json"), json!({ "who": "a", "rl_at": 90, "rate_limits": { "five_hour": win(60.4, 200) } }).to_string()).unwrap();
+        assert_eq!((read("", true, Some("a"))["at"].clone(), read("", true, Some("b"))["at"].clone(), read("", true, None)["at"].clone()), (json!(90), Value::Null, json!(90)));
+        fs::write(dir.join(".claude.json"), r#"{"oauthAccount":{"accountUuid":"u","organizationUuid":"o"}}"#).unwrap();
+        assert_eq!(who_in(&dir), Some(format!("{:016x}", fnv1a_64("u/o"))));
+        fs::write(dir.join(".claude.json"), "{}").unwrap();
+        assert_eq!(who_in(&dir).as_deref(), Some(""));
+        assert_eq!(who_in(&dir.join("no")), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3623,26 +3743,47 @@ mod tests {
     }
 
     #[test]
-    fn barra_aggiunta_solo_se_manca() {
+    fn barra_sempre_la_nostra() {
         let dir = tmp("barra è qui");
         let exe = dir.join("bin").join(STATO_EXE);
-        let alive = dir.join("statusline").join("statusline.js");
-        fs::create_dir_all(alive.parent().unwrap()).unwrap();
-        fs::write(&alive, "").unwrap();
-        let with = |c: String| vec![json!({ "statusLine": { "type": "command", "command": c } })];
-        let added = |s: &[Value]| with_indicator(json!({}), &exe, s)["statusLine"]["command"] == json!("claude-stato");
-        assert!(added(&[]));
-        assert!(!added(&with("bash ~/mia.sh".into())));
-        assert!(!added(&with(format!("node \"{}\"", alive.display()))));
-        // settings.json copiato da un altro PC: il percorso non c'è
-        assert!(added(&with("node \"C:/Users/altro utente/I miei/launcher/statusline/statusline.js\"".into())));
-        assert!(added(&with("\"C:\\Users\\altro utente\\bin\\claude-stato.exe\"".into())));
-        // una barra viva a qualunque livello basta, anche accanto a una morta
-        assert!(!added(&[with("node C:/no/statusline/statusline.js".into()), with("mia".into())].concat()));
-        let v = with_indicator(json!({ "ultracode": true }), &exe, &[]);
+        let new = "2.1.354";
+        let mine = [json!({ "statusLine": { "type": "command", "command": "bash ~/mia.sh" } })];
+        // anche con quella creata da /statusline
+        let v = with_indicator(json!({ "ultracode": true }), &exe, &mine, new);
+        assert!(v["statusLine"]["command"].as_str().unwrap().contains("claude-stato"));
         assert_eq!(v["ultracode"], json!(true));
         assert_eq!(v["hooks"]["UserPromptSubmit"][0]["hooks"][0]["args"], json!(["hook"]));
-        assert_eq!(with_indicator(json!({ "disableAllHooks": true }), &exe, &[]), json!({ "disableAllHooks": true }));
+        assert_eq!(with_indicator(json!({ "disableAllHooks": true }), &exe, &[], new), json!({ "disableAllHooks": true }));
+        // Claude Code vecchio o sconosciuto: barra sì, hook con argomenti no
+        for old in ["2.1.138", ""] {
+            let v = with_indicator(json!({}), &exe, &[], old);
+            assert!(v["statusLine"].is_object() && v["hooks"].is_null());
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn perche_la_barra_non_c_e() {
+        let (no, off) = (json!({ "disableAllHooks": false }), json!({ "disableAllHooks": true }));
+        let st = |on, ready, s: &[Value], m: Value, v: &str| bar_state(on, ready, s, &m, v);
+        assert_eq!(st(true, true, &[], Value::Null, "2.1.354"), "on");
+        assert_eq!(st(false, false, &[], Value::Null, "2.1.354"), "off");
+        assert_eq!(st(true, false, &[], Value::Null, "2.1.354"), "blocked");
+        assert_eq!(st(true, true, &[off.clone()], Value::Null, "2.1.354"), "hooks");
+        assert_eq!(st(true, true, &[off, no], Value::Null, "2.1.354"), "on"); // il progetto vince sull'account
+        assert_eq!(st(true, true, &[], json!({ "allowManagedHooksOnly": true }), "2.1.354"), "hooks");
+        assert_eq!(st(true, true, &[], Value::Null, "2.1.79"), "old");
+        assert_eq!(st(true, true, &[], Value::Null, ""), "on");
+    }
+
+    #[test]
+    fn claude_exe_piu_nuovo() {
+        let v = |l: &[(&str, Option<[u32; 3]>)]| newest(l.iter().map(|(p, n)| (PathBuf::from(p), *n)).collect()).unwrap();
+        assert_eq!(v(&[("app", Some([2, 1, 70])), ("nativo", Some([2, 1, 354]))]), PathBuf::from("nativo"));
+        assert_eq!(v(&[("app", Some([2, 1, 354])), ("nativo", Some([2, 1, 354]))]), PathBuf::from("app"));
+        assert_eq!(v(&[("muto", None), ("nativo", Some([1, 0, 0]))]), PathBuf::from("nativo"));
+        assert_eq!(v(&[("a", None), ("b", None)]), PathBuf::from("a"));
+        assert_eq!((version_of("2.1.354"), version_of("2.1"), version_of("claude-code")), (Some([2, 1, 354]), None, None));
     }
 
     #[test]

@@ -349,6 +349,59 @@ p.svc-line, .svc-line summary { display: flex; align-items: center; gap: 10px; m
 .wk th:first-child { width: 28%; }
 .wk td .btn { margin-block: -5px; white-space: nowrap; }
 
+/* ---------- prepara questo PC ---------- */
+.prep { max-width: 844px; gap: 32px; padding-top: 28px; padding-bottom: 0; }
+.prep-top { max-width: 60ch; color: var(--testo-2); }
+.prep-g { display: grid; gap: 6px; }
+.prep-g h2, .models h2 { font-size: 20px; line-height: 28px; }
+.prep-g h2 small { margin-left: 12px; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--testo-2); }
+.prep-g ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.comp { position: relative; display: flex; align-items: center; gap: 14px; min-height: 54px; }
+.comp-i { flex: none; width: 20px; display: grid; place-items: center; }
+.comp-i input { width: 18px; height: 18px; margin: 0; accent-color: var(--testo); }
+.comp-t { flex: 1; min-width: 0; display: grid; padding: 8px 0; }
+.comp-t label, .comp-t b { width: fit-content; font-weight: 600; }
+/* tutta la riga accende la casella */
+.comp-t label::after { content: ''; position: absolute; inset: 0; }
+.comp-t small { max-width: 65ch; font-size: 13px; line-height: 18px; color: var(--testo-2); }
+.comp.error .comp-t small { color: var(--critico); }
+.comp-s, .forn-s { flex: none; font-size: 13px; line-height: 18px; color: var(--testo-2); font-variant-numeric: tabular-nums; }
+.comp.now .comp-s { color: var(--testo); }
+.comp-ok { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--testo); color: var(--sfondo); }
+.comp-ora { width: 18px; height: 24px; border: 3px solid var(--testo); border-radius: 7px; background: var(--piano); }
+.comp-err { display: grid; color: var(--critico); }
+.prep-f { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 14px 0; border-top: 1px solid var(--bordo); background: var(--sfondo); font-variant-numeric: tabular-nums; }
+.prep-f > [role=status] { font-size: 13px; line-height: 18px; color: var(--testo-2); }
+@media (max-height: 420px) { .prep-f { position: static; } }
+.main:has(> .page.prep) { container-type: inline-size; }
+@container (max-width: 480px) { .comp { flex-wrap: wrap; } .comp-t { flex-basis: calc(100% - 34px); } .comp-s { margin: -8px 0 8px 34px; } .comp > .btn { margin: 0 0 8px 34px; } }
+.prep-b { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+
+/* ---------- modelli gratuiti ---------- */
+.models { display: grid; gap: 40px; max-width: 844px; }
+.models section { display: grid; gap: 6px; }
+.models .set { align-items: center; flex-wrap: wrap; gap: 8px 32px; }
+.models .set > p { flex: 1 1 260px; }
+.models p { max-width: 65ch; color: var(--testo-2); }
+.models .muted { font-size: 13px; line-height: 18px; }
+.forns { display: grid; padding: 6px 0; }
+.forn summary { position: relative; display: flex; align-items: center; gap: 14px; min-height: 40px; list-style: none; border-radius: var(--r-comando); }
+.forn summary::-webkit-details-marker { display: none; }
+.forn summary:hover { background: var(--piano); }
+.forn summary b { flex: none; width: 140px; font-weight: 600; }
+.forn-u { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; color: var(--testo-2); }
+.forn.ok .forn-s { color: var(--testo); }
+.forn-c { flex: none; display: grid; margin-right: 8px; color: var(--testo-2); }
+.forn[open] .forn-c { rotate: 180deg; }
+.forn-o { width: 14px; height: 14px; border: 3px solid var(--bordo-campo); border-radius: 50%; }
+.forn-d { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px 40px; padding: 4px 0 20px 34px; }
+.forn-b { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 14px; }
+.forn dl { display: grid; gap: 2px; margin: 0; align-content: start; font-size: 13px; line-height: 18px; }
+.forn dt { color: var(--testo-2); }
+.forn dd { margin: 0 0 10px; overflow-wrap: anywhere; user-select: text; }
+.main:has(> .page.help) { container-type: inline-size; }
+@container (max-width: 640px) { .forn-d { grid-template-columns: minmax(0, 1fr); } .forn-u { display: none; } .forn summary b { flex: 1; } }
+
 /* ---------- sopra la pagina ---------- */
 .menu { position: fixed; inset: auto; margin: 0; min-width: 224px; padding: 4px; border: 1px solid var(--bordo); border-radius: var(--r-menu); background: var(--sopra); color: var(--testo); box-shadow: 0 8px 24px rgb(0 0 0 / .28); }
 .menu > button { width: 100%; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 8px; border: 0; border-radius: 5px; background: none; text-align: left; }

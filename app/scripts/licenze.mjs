@@ -1,4 +1,4 @@
-// Scrive src-tauri/THIRD-PARTY.txt: licenze di ciò che finisce nell'exe (npm, Rust, carattere Archivo). Uso, in app/: node scripts/licenze.mjs
+// Scrive src-tauri/THIRD-PARTY.txt: licenze di ciò che finisce nell'exe (npm, Rust, carattere Archivo, icone Phosphor). Uso, in app/: node scripts/licenze.mjs
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -39,6 +39,7 @@ for (const manifest of ['src-tauri/Cargo.toml', 'src-tauri/stato/Cargo.toml']) {
   }
 }
 found.set('Archivo (font)', { license: 'OFL-1.1', url: 'https://github.com/Omnibus-Type/Archivo', texts: [readFileSync(join(app, 'src/fonts/OFL.txt'), 'utf8').replace(/\r\n?/g, '\n').trim()] });
+found.set('Phosphor Icons', { license: 'MIT', url: 'https://github.com/phosphor-icons/core', texts: [readFileSync(join(app, 'src/icone/PHOSPHOR-LICENSE.txt'), 'utf8').replace(/\r\n?/g, '\n').trim()] });
 
 const names = [...found.keys()].sort((a, b) => a.localeCompare(b, 'en'));
 // lo stesso testo si scrive una volta sola, con i nomi di chi lo usa
