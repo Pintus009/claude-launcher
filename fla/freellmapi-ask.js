@@ -55,10 +55,11 @@ const PREF = {
 };
 // Fornitori per ruolo, il primo e poi le riserve: vengono prima delle preferenze qui sopra, che ordinano i modelli
 // dentro ciascuno. Al massimo PER_PROV modelli l'uno, così un fornitore fermo non consuma il tempo delle riserve.
-const GROQ = ['groq'], ANALYSIS = ['openrouter', 'nvidia', 'typhoon'];
+// Codice: Groq rifiuta le richieste oltre 7-8.000 token, quelle grandi vanno alle riserve.
+const CODING = ['groq', 'agnes', 'typhoon'], ANALYSIS = ['openrouter', 'nvidia', 'typhoon'];
 const PROV = {
   research: ['google'], summary: ['google', 'agnes'], translate: ['google', 'agnes'], docs: ['agnes'],
-  code: GROQ, debug: GROQ, review: GROQ, plan: GROQ,
+  code: CODING, debug: CODING, review: CODING, plan: CODING,
   analysis: ANALYSIS, classify: ANALYSIS, small: ['simplellm'],
 };
 const PER_PROV = 2;
@@ -100,24 +101,28 @@ for (const f of files) {
 prompt = redact(prompt);
 if (prompt.length > MAX_CHARS) fail(`input troppo grande (${prompt.length} caratteri, max ${MAX_CHARS})`);
 
+const need = (SYSTEM.length + prompt.length) / 3;
 let key, rows;
 try {
   const db = new DatabaseSync(process.env.FREELLM_DB || path.join(process.env.APPDATA, 'FreeLLMAPI', 'freeapi.db'), { readOnly: true });
   key = db.prepare("SELECT value FROM settings WHERE key = 'unified_api_key'").get()?.value;
-  rows = db.prepare(`SELECT m.model_id id, MIN(m.intelligence_rank) rank, MAX(m.context_window) ctx, MAX(m.platform = 'custom') paid, GROUP_CONCAT(DISTINCT m.platform) plats
+  // plats: solo i fornitori il cui limite di token al minuto basta per questa richiesta, con un 10% in più perché la stima è
+  // un po' bassa. Senza, Groq rifiuta (413) e si passa a riserve lente. NULL se non basta nessuno
+  rows = db.prepare(`SELECT m.model_id id, MIN(m.intelligence_rank) rank, MAX(m.context_window) ctx, MAX(m.platform = 'custom') paid,
+    GROUP_CONCAT(DISTINCT CASE WHEN COALESCE(m.tpm_limit, 0) = 0 OR m.tpm_limit >= ? THEN m.platform END) plats
     FROM models m WHERE m.enabled = 1 AND m.platform IN (SELECT platform FROM api_keys WHERE enabled = 1)
-    GROUP BY m.model_id ORDER BY rank`).all();
+    GROUP BY m.model_id ORDER BY rank`).all(need * 1.1);
   db.close();
 } catch (e) { allFailed('DB FreeLLMAPI non leggibile: ' + e.message); }
 if (!key) allFailed('chiave unificata non trovata');
 
 const health = read('health.json', {});
-const need = prompt.length / 3;
 const pref = (id) => { const i = PREF[role].findIndex((f) => FAM[f].test(id)); return i === -1 ? 999 : i; };
 let chain = rows.filter((m) => !m.paid && !exclude.includes(m.id) && !(health[m.id] > Date.now())
   && !(m.ctx && m.ctx < need) && !(HARD.has(role) && tier(m.rank) === 3) && !BLOCK.test(m.id));
-chain.sort((a, b) => pref(a.id) - pref(b.id) || tier(a.rank) - tier(b.rank) || a.rank - b.rank);
-const first = (PROV[role] || []).flatMap((p) => chain.filter((m) => m.plats.split(',').includes(p)).slice(0, PER_PROV));
+// chi non ci sta va in fondo: resta come ultima risorsa
+chain.sort((a, b) => !a.plats - !b.plats || pref(a.id) - pref(b.id) || tier(a.rank) - tier(b.rank) || a.rank - b.rank);
+const first = (PROV[role] || []).flatMap((p) => chain.filter((m) => m.plats?.split(',').includes(p)).slice(0, PER_PROV));
 chain = [...new Set([...first, ...chain])];
 if (forced) chain = chain.filter((m) => m.id === forced);
 if (!chain.length) allFailed('nessun modello disponibile');

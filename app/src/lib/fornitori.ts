@@ -23,7 +23,7 @@ export const PROVIDERS: Provider[] = [
     data: 'Di norma non conserva le richieste.',
   },
   {
-    id: 'agnes', name: 'Agnes', use: 'Riassunti, documenti, traduzioni',
+    id: 'agnes', name: 'Agnes', use: 'Riassunti, documenti, traduzioni, riserva per il codice',
     steps: ['Premi “Sign up” e crea un account.', 'Apri la sezione “API Key” e crea una chiave.', 'Copiala subito: il sito la mostra una volta sola.'],
     models: ['agnes-2.5-flash', 'agnes-3.0-flash'],
     limits: 'Gratis durante la promozione. Il numero di richieste al minuto non è dichiarato.',
@@ -37,14 +37,14 @@ export const PROVIDERS: Provider[] = [
     data: 'OpenRouter non registra le richieste. Il fornitore del modello può farlo solo se accendi quell\'interruttore.',
   },
   {
-    id: 'nvidia', name: 'NVIDIA', use: 'Analisi, riserva per il codice',
+    id: 'nvidia', name: 'NVIDIA', use: 'Analisi, come riserva',
     steps: ['Accedi, o crea un account con la tua email.', 'Accetta di entrare nel programma per sviluppatori, che è gratuito.', 'Crea una chiave e copiala.'],
     models: ['nemotron-3.5-lightning', 'nemotron-3-nano-omni', 'nemotron-3-ultra-550b', 'glm-5.3-flash'],
     limits: '40 richieste al minuto, secondo FreeLLMAPI.',
     data: 'La pagina delle chiavi non lo dice. Controlla le condizioni prima di inviare testi riservati.',
   },
   {
-    id: 'typhoon', name: 'Typhoon', use: 'Analisi, come riserva',
+    id: 'typhoon', name: 'Typhoon', use: 'Riserva per codice e analisi',
     steps: ['Accedi, o crea un account.', 'Nel Playground apri “API Keys”.', 'Crea una chiave e copiala.'],
     models: ['typhoon-v2.5-30b'],
     limits: '5 richieste al secondo e 200 al minuto.',

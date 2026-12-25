@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 SCHEMA = """
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE api_keys (id INTEGER PRIMARY KEY, platform TEXT, status TEXT DEFAULT 'healthy', enabled INTEGER DEFAULT 1, last_health_error TEXT);
-CREATE TABLE models (id INTEGER PRIMARY KEY, platform TEXT, model_id TEXT, intelligence_rank INTEGER, context_window INTEGER, enabled INTEGER DEFAULT 1);
+CREATE TABLE models (id INTEGER PRIMARY KEY, platform TEXT, model_id TEXT, intelligence_rank INTEGER, context_window INTEGER, tpm_limit INTEGER, enabled INTEGER DEFAULT 1);
 CREATE TABLE rate_limit_cooldowns (platform TEXT, model_id TEXT, key_id INTEGER, expires_at_ms INTEGER);
 CREATE TABLE provider_quota_state (platform TEXT, key_id INTEGER, metric TEXT, limit_value INTEGER, remaining_value INTEGER, reset_at TEXT);
 CREATE TABLE server_logs (id INTEGER PRIMARY KEY, level TEXT, message TEXT, created_at_ms INTEGER);

@@ -130,6 +130,69 @@ class FlaTest(unittest.TestCase):
         self.fla("run", "analisi", "prova")
         self.assertEqual([c[0] for c in self.server.calls], ["m-down", "m-quota", "m-ok"])
 
+    def test_code_reserves(self):
+        """Codice, review e piano: Groq, poi Agnes (prima la 3.0), poi Typhoon, anche se altri modelli sono più forti."""
+        for tipo in ("codice", "review", "piano"):
+            with self.subTest(tipo=tipo):
+                self.db.unlink(missing_ok=True)
+                make_db(self.db)
+                conn = sqlite3.connect(self.db)
+                conn.execute("DELETE FROM models")
+                conn.executemany("INSERT INTO api_keys (platform) VALUES (?)", [("groq",), ("agnes",), ("typhoon",)])
+                conn.executemany("INSERT INTO models (platform, model_id, intelligence_rank, context_window, tpm_limit) VALUES (?,?,?,?,?)",
+                                 [("groq", "x-groq", 39, 131072, 7000), ("agnes", "agnes-2.5-flash", 63, 262144, None),
+                                  ("agnes", "agnes-3.0-flash", 35, None, None), ("typhoon", "x-typhoon", 50, 131072, None),
+                                  ("prov-b", "gpt-oss-120b", 1, 131072, None)])
+                conn.commit()
+                conn.close()
+                big = Path(self.tmp.name) / "grande.txt"
+                big.write_text("parola " * 3500, encoding="utf-8")
+                self.server.calls.clear()
+                self.fla("run", tipo, "prova")
+                self.fla("run", tipo, "prova", "--file", str(big))
+                self.assertEqual([c[0] for c in self.server.calls], ["x-groq", "agnes-3.0-flash"])
+                conn = sqlite3.connect(self.db)
+                conn.execute("UPDATE models SET model_id = 'm-down' WHERE platform = 'groq'")
+                conn.execute("UPDATE models SET model_id = 'm-quota' WHERE platform = 'agnes' AND model_id LIKE '%3.0%'")
+                conn.execute("DELETE FROM models WHERE model_id = 'agnes-2.5-flash'")
+                conn.commit()
+                conn.close()
+                (self.state / "health.json").unlink(missing_ok=True)
+                self.server.calls.clear()
+                self.fla("run", tipo, "prova")
+                self.assertEqual([c[0] for c in self.server.calls], ["m-down", "m-quota", "x-typhoon"])
+
+    def test_tpm_limit(self):
+        """Una richiesta oltre il limite al minuto salta subito i modelli che la rifiuterebbero (Groq: 8.000 token)."""
+        def sql(text):
+            conn = sqlite3.connect(self.db)
+            conn.executescript(text)
+            conn.close()
+        make_db(self.db)
+        sql("""INSERT INTO api_keys (platform) VALUES ('groq');
+            INSERT INTO models (platform, model_id, intelligence_rank, context_window, tpm_limit) VALUES
+            ('groq', 'x-120b', 10, 131072, 8000), ('groq', 'x-20b', 20, 131072, 8000), ('groq', 'x-27b', 39, 131072, 70000);""")
+        big = Path(self.tmp.name) / "grande.txt"
+        big.write_text("parola " * 3500, encoding="utf-8")  # 24.500 caratteri, come la richiesta rifiutata davvero
+
+        def calls(*args):
+            self.server.calls.clear()
+            self.fla("run", *args)
+            return [c[0] for c in self.server.calls]
+        self.assertEqual(calls("codice", "prova"), ["x-120b"])
+        for tipo in ("codice", "review", "piano"):
+            with self.subTest(tipo=tipo):
+                self.assertEqual(calls(tipo, "prova", "--file", str(big)), ["x-27b"])
+        # lo stesso modello anche da un fornitore senza limite: si usa, ma nell'ordine normale e non più per primo come Groq
+        sql("""INSERT INTO models (platform, model_id, intelligence_rank, context_window) VALUES ('prov-b', 'x-120b', 11, 131072);
+            DELETE FROM models WHERE model_id = 'x-27b'; UPDATE models SET intelligence_rank = 5 WHERE model_id = 'm-ok';""")
+        self.assertEqual(calls("codice", "prova", "--file", str(big)), ["m-ok"])
+        sql("DELETE FROM models WHERE model_id LIKE 'm-%'")
+        self.assertEqual(calls("codice", "prova", "--file", str(big)), ["x-120b"])
+        # nessuno ci sta: si prova lo stesso, la stima può essere alta
+        sql("DELETE FROM models WHERE platform <> 'groq'")
+        self.assertEqual(calls("codice", "prova", "--file", str(big)), ["x-120b"])
+
     def test_cooled_models_skipped(self):
         make_db(self.db, cooled=[("prov-a", "m-down"), ("prov-a", "m-quota")])
         self.poll()
