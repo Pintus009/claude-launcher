@@ -1,6 +1,6 @@
 """fla: delega a FreeLLMAPI. Avvolge freellmapi-ask.js (scelta modello, fallback silenzioso, filtro segreti),
 aggiunge job in parallelo, risultato su file e un riassunto di una riga per Claude.
-  fla run <codice|piano|ricerca|riassunto|review|doc|traduzione|json|analisi|classifica> ["compito"] [--file f ...] [--bg]
+  fla run <codice|piano|ricerca|riassunto|review|doc|traduzione|json|analisi|classifica|piccolo> ["compito"] [--file f ...] [--bg]
   fla wait <id> [<id> ...]     fla status     fla fix <id> "correzione" (max 3)
   fla flow <file.json | ->     più agenti insieme (formato in flow.py)"""
 import os
@@ -24,6 +24,7 @@ TYPES = {
     "json": ("json", "Rispondi solo con JSON valido, senza testo attorno."),
     "analisi": ("analysis", "Analizza a fondo passo per passo, poi conclusioni in punti brevi."),
     "classifica": ("classify", "Classifica il contenuto: categoria e motivo in una riga."),
+    "piccolo": ("small", "Rispondi in poche righe."),
 }
 
 

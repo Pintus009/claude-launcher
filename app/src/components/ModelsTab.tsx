@@ -92,9 +92,9 @@ export function ModelsTab() {
       <section>
         <h2>3. fla</h2>
         <div className="set">
-          <p>{flaOn ? 'fla è acceso. Claude gli passa i compiti facili dalla prossima sessione.'
+          <p>{flaOn ? 'fla è acceso. Claude gli passa ricerche, testi e codice (non le interfacce) dalla prossima sessione.'
             : missing.length ? `Prima serve: ${missing.join('; ')}.`
-              : 'Accendilo e Claude passerà i compiti facili a questi modelli.'}</p>
+              : 'Accendilo e Claude passerà ricerche, testi e codice (non le interfacce) a questi modelli.'}</p>
           {flaOn ? <Btn disabled={!!busy || !valid} className={busy === 'test' ? 'lavora' : ''} onClick={() => void test()}>{busy === 'test' ? 'Prova in corso…' : 'Fai una prova'}</Btn>
             : <Btn disabled={!!busy || !extras || missing.length > 0} onClick={() => void turnOn()}>Accendi fla</Btn>}
         </div>

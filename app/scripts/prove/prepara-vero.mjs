@@ -46,7 +46,7 @@ try {
   ok('CLAUDE.md dell\'utente intatto ed elencato', readFileSync(join(env.CLAUDE_CONFIG_DIR, 'CLAUDE.md'), 'utf8') === 'mio' && /CLAUDE\.md/.test(all.config.note));
   ok('copia di settings.json', readdirSync(join(env.CLAUDE_CONFIG_DIR, 'backups')).length === 1);
   const cmds = Object.values(set.hooks).flat().flatMap((g) => g.hooks.map((h) => h.command));
-  ok('nessun segnaposto rimasto', !JSON.stringify(set).includes('@@') && !readFileSync(join(env.CLAUDE_CONFIG_DIR, 'routing-read.js'), 'utf8').includes('@@'));
+  ok('nessun segnaposto rimasto', !JSON.stringify(set).includes('@@') && !readFileSync(join(env.CLAUDE_CONFIG_DIR, 'SKILLS.md'), 'utf8').includes('@@'));
   // gli hook partono davvero, anche con uno spazio nel percorso. Cercano in ~/.claude: qui la cartella dell'account è un'altra
   for (const c of cmds.filter((x) => x.startsWith('node'))) { const r = spawnSync(c.replace(`${env.USERPROFILE.replaceAll('\\', '/')}/.claude`, env.CLAUDE_CONFIG_DIR.replaceAll('\\', '/')), { shell: true, env, input: '{"tool_name":"Read","tool_input":{"file_path":"x"}}', encoding: 'utf8' }); ok(`hook ${c.split('/').pop()}`, r.status === 0, r.stderr.slice(0, 300)); }
   ok('FreeLLMAPI: senza database niente chiavi', (await call('freellm_state')).keys === null);

@@ -44,7 +44,7 @@ const barText = (x: Extras | null) => !x ? 'Lettura…'
       : x.bar === 'hooks' ? <span className="fld-err">Non si vede: gli hook sono spenti nelle impostazioni di Claude Code, e con loro la barra.</span>
         : x.bar === 'old' ? <span className="fld-err">Questa versione di Claude Code non dà i limiti del piano: aggiornalo con «claude update».</span>
           : <>{BAR_WHAT} {x.outside ? 'C\'è in tutte le sessioni nel terminale. Spegnendola torna quella che avevi.' : 'C\'è nelle sessioni avviate da qui.'} In una cartella nuova compare dopo che accetti la richiesta di fiducia.{x.error && <span className="fld-err"> {x.outside ? 'In un altro account no' : 'Fuori dal launcher no'}: {x.error}.</span>}</>;
-const FLA_WHAT = 'Claude affida i compiti facili a modelli gratuiti. I testi e i file allegati vanno a servizi di terzi.';
+const FLA_WHAT = 'Claude affida ricerche, testi e codice (non le interfacce) a modelli gratuiti. I testi e i file allegati, codice compreso, vanno a servizi di terzi.';
 const flaText = (x: Extras | null) => !x ? 'Lettura…'
   : x.fla === 'wired' ? 'Già collegato dalle impostazioni di Claude Code.'
     : x.missing.length ? <>{FLA_WHAT} {x.fla === 'on' ? 'È acceso, ma manca' : 'Per usarlo serve'}: {x.missing.join('; ')}.</> : FLA_WHAT;

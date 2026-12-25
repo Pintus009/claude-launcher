@@ -87,6 +87,49 @@ class FlaTest(unittest.TestCase):
         self.assertNotIn("[modello:", text)
         self.assertEqual([c[0] for c in self.server.calls], ["m-down", "m-quota", "m-ok"])
 
+    def test_provider_order(self):
+        make_db(self.db)
+        conn = sqlite3.connect(self.db)
+        for p in ("google", "agnes", "groq", "openrouter", "nvidia", "typhoon", "simplellm"):
+            conn.execute("INSERT INTO api_keys (platform) VALUES (?)", (p,))
+            conn.execute(
+                "INSERT INTO models (platform, model_id, intelligence_rank, context_window) VALUES (?,?,?,100000)",
+                (p, f"x-{p}", 90),
+            )
+        conn.commit()
+        conn.close()
+        cases = [
+            ("ricerca", "google"),
+            ("riassunto", "google"),
+            ("traduzione", "google"),
+            ("doc", "agnes"),
+            ("codice", "groq"),
+            ("review", "groq"),
+            ("piano", "groq"),
+            ("analisi", "openrouter"),
+            ("classifica", "openrouter"),
+            ("piccolo", "simplellm"),
+        ]
+        for tipo, prov in cases:
+            with self.subTest(tipo=tipo):
+                self.server.calls.clear()
+                self.fla("run", tipo, "prova")
+                self.assertEqual([c[0] for c in self.server.calls], [f"x-{prov}"])
+
+    def test_provider_reserves(self):
+        make_db(self.db)
+        conn = sqlite3.connect(self.db)
+        for p in ("openrouter", "nvidia", "typhoon"):
+            conn.execute("INSERT INTO api_keys (platform) VALUES (?)", (p,))
+        conn.execute("DELETE FROM models")
+        conn.executemany("INSERT INTO models (platform, model_id, intelligence_rank, context_window) VALUES (?,?,?,100000)",
+                         [("openrouter", "m-down", 10), ("nvidia", "m-quota", 20), ("typhoon", "m-ok", 90), ("prov-b", "m-ok2", 1)])
+        conn.commit()
+        conn.close()
+        self.server.calls.clear()
+        self.fla("run", "analisi", "prova")
+        self.assertEqual([c[0] for c in self.server.calls], ["m-down", "m-quota", "m-ok"])
+
     def test_cooled_models_skipped(self):
         make_db(self.db, cooled=[("prov-a", "m-down"), ("prov-a", "m-quota")])
         self.poll()

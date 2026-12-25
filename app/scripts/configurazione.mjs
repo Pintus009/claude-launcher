@@ -10,9 +10,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const from = join(homedir(), '.claude'), to = join(root, 'configurazione');
 const { redact, isSecretFile } = createRequire(import.meta.url)(join(root, 'fla', 'freellm', 'common.js'));
 
-const FILES = ['CLAUDE.md', 'ROUTING.md', 'RTK.md', 'TOKENS.md', 'SKILLS.md', 'UI.md', 'routing-read.js', 'note-load.js', 'skill-manager.js', 'gemini-ask.js', 'freellm/common.js', 'agents/investigator.md'];
+const FILES = ['CLAUDE.md', 'RTK.md', 'TOKENS.md', 'SKILLS.md', 'UI.md', 'note-load.js', 'skill-manager.js', 'gemini-ask.js', 'freellm/common.js', 'agents/investigator.md'];
 const DIRS = ['skills/interfacce']; // delega la porta già il plugin di fla
-const HOOKS = ['rtk hook claude', 'skill-manager.js', 'routing-read.js', 'note-load.js']; // quello di fla lo collega il launcher
+const HOOKS = ['rtk hook claude', 'skill-manager.js', 'note-load.js']; // quello di fla lo collega il launcher
 const KEYS = ['language', 'outputStyle', 'effortLevel'];
 const ENV = ['ENABLE_TOOL_SEARCH', 'MCP_TIMEOUT', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', 'BASH_MAX_OUTPUT_LENGTH', 'MAX_MCP_OUTPUT_TOKENS'];
 
@@ -31,12 +31,6 @@ for (const [event, groups] of Object.entries(s.hooks ?? {})) {
 }
 const out = { 'settings.json': JSON.stringify({ ...pick(s, KEYS), env: pick(s.env, ENV), permissions: { deny: s.permissions?.deny ?? [] }, hooks }, null, 2) + '\n' };
 for (const f of [...FILES, ...DIRS.flatMap(walk)]) out[f] = readFileSync(join(from, f), 'utf8');
-
-// senza fla l'hook di ROUTING.md bloccherebbe le letture lunghe senza un'alternativa
-const guard = "if (!fs.existsSync(path.join(FLA, 'fla.py'))) process.exit(0); // fla spento su questo PC\n";
-const at = out['routing-read.js'].match(/^const FLA = .*\r?\n/m);
-if (!at) throw new Error('routing-read.js: manca la riga «const FLA»');
-out['routing-read.js'] = out['routing-read.js'].replace(at[0], () => at[0] + guard);
 
 const user = homedir().split(/[\\/]/).pop().toLowerCase(), bad = [];
 for (const f in out) {

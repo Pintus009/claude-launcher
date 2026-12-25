@@ -1,4 +1,4 @@
-// Lo usa fla.py. Uso: node freellmapi-ask.js "<compito>" [file ...] [--role code|review|debug|plan|research|summary|docs|translate|json|analysis|classify] [--exclude id,id] [--model id]
+// Lo usa fla.py. Uso: node freellmapi-ask.js "<compito>" [file ...] [--role code|review|debug|plan|research|summary|docs|translate|json|analysis|classify|small] [--exclude id,id] [--model id]
 // Prova i modelli gratuiti di FreeLLMAPI uno dopo l'altro, in silenzio. Stampa la risposta e, in ultima riga, [modello: id].
 // Se falliscono tutti: "FREELLM ALL FAILED" (exit 2) e fa Claude. Mai provider a pagamento (platform custom) né "auto".
 process.emitWarning = () => {};
@@ -44,14 +44,24 @@ const PREF = {
   code: CODE, debug: CODE,
   review: ['gpt-oss-120b', 'qwen-flash', 'luna', 'super-vl', 'gpt-oss-20b', 'deepseek-0731', 'nano-omni'],
   plan: ['gpt-oss-120b', 'luna', 'super-vl', 'gpt-oss-20b', 'qwen-flash', 'gemini-flash'],
-  research: ['gpt-oss-120b', 'gemini-flash', 'agnes-2.5', 'gpt-oss-20b', 'super-vl'],
+  research: ['gpt-oss-120b', 'gemini-flash', 'flash-lite', 'agnes-2.5', 'gpt-oss-20b', 'super-vl'],
   summary: ['agnes-2.5', 'gpt-oss-20b', 'gemini-flash', 'flash-lite', 'agnes-3.0'],
   docs: ['agnes-2.5', 'gpt-oss-120b', 'gemini-flash', 'gpt-oss-20b'],
-  translate: ['agnes-2.5', 'gpt-oss-120b', 'gemini-flash', 'gpt-oss-20b'],
+  translate: ['agnes-2.5', 'gpt-oss-120b', 'gemini-flash', 'flash-lite', 'gpt-oss-20b'],
   json: ['gpt-oss-120b', 'agnes-3.0', 'qwen-27b', 'gemini-flash', 'flash-lite', 'gpt-oss-20b'],
   analysis: ['super-vl', 'lightning', 'gpt-oss-120b', 'luna', 'gemini-flash', 'typhoon'],
   classify: ['safeguard', 'gpt-oss-20b', 'agnes-3.0', 'lfm3'],
+  small: ['lfm3', 'gpt-oss-20b'],
 };
+// Fornitori per ruolo, il primo e poi le riserve: vengono prima delle preferenze qui sopra, che ordinano i modelli
+// dentro ciascuno. Al massimo PER_PROV modelli l'uno, così un fornitore fermo non consuma il tempo delle riserve.
+const GROQ = ['groq'], ANALYSIS = ['openrouter', 'nvidia', 'typhoon'];
+const PROV = {
+  research: ['google'], summary: ['google', 'agnes'], translate: ['google', 'agnes'], docs: ['agnes'],
+  code: GROQ, debug: GROQ, review: GROQ, plan: GROQ,
+  analysis: ANALYSIS, classify: ANALYSIS, small: ['simplellm'],
+};
+const PER_PROV = 2;
 const BLOCK = /poolside/; // mai usati: troppo lenti
 // Livelli per intelligence_rank (più basso = più forte). Il livello D (modelli piccoli) non tocca mai il codice.
 const tier = (rank) => (rank <= 40 ? 0 : rank <= 70 ? 1 : rank <= 95 ? 2 : 3);
@@ -94,7 +104,7 @@ let key, rows;
 try {
   const db = new DatabaseSync(process.env.FREELLM_DB || path.join(process.env.APPDATA, 'FreeLLMAPI', 'freeapi.db'), { readOnly: true });
   key = db.prepare("SELECT value FROM settings WHERE key = 'unified_api_key'").get()?.value;
-  rows = db.prepare(`SELECT m.model_id id, MIN(m.intelligence_rank) rank, MAX(m.context_window) ctx, MAX(m.platform = 'custom') paid
+  rows = db.prepare(`SELECT m.model_id id, MIN(m.intelligence_rank) rank, MAX(m.context_window) ctx, MAX(m.platform = 'custom') paid, GROUP_CONCAT(DISTINCT m.platform) plats
     FROM models m WHERE m.enabled = 1 AND m.platform IN (SELECT platform FROM api_keys WHERE enabled = 1)
     GROUP BY m.model_id ORDER BY rank`).all();
   db.close();
@@ -107,6 +117,8 @@ const pref = (id) => { const i = PREF[role].findIndex((f) => FAM[f].test(id)); r
 let chain = rows.filter((m) => !m.paid && !exclude.includes(m.id) && !(health[m.id] > Date.now())
   && !(m.ctx && m.ctx < need) && !(HARD.has(role) && tier(m.rank) === 3) && !BLOCK.test(m.id));
 chain.sort((a, b) => pref(a.id) - pref(b.id) || tier(a.rank) - tier(b.rank) || a.rank - b.rank);
+const first = (PROV[role] || []).flatMap((p) => chain.filter((m) => m.plats.split(',').includes(p)).slice(0, PER_PROV));
+chain = [...new Set([...first, ...chain])];
 if (forced) chain = chain.filter((m) => m.id === forced);
 if (!chain.length) allFailed('nessun modello disponibile');
 

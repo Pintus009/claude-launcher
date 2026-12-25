@@ -1,14 +1,16 @@
 ---
 name: delega
-description: Delega a FreeLLMAPI con il comando fla i compiti facili o che non chiedono precisione (riassunti, traduzioni, ricerche, bozze di doc, codice semplice). Il lavoro delicato o preciso lo fa Claude.
+description: Delega a FreeLLMAPI con il comando fla ricerche, riassunti, traduzioni, documenti, analisi e il codice che non è interfaccia (logica, bug, refactor, test). A Claude restano interfacce, architettura critica, sicurezza e controlli finali.
 ---
 
 # delega
 
-Usa `fla` per i compiti facili o che non chiedono precisione, anche lunghi, e per il codice semplice (boilerplate, script piccoli, test di base, commenti). Logica, bug, UI, refactor, architettura, sicurezza e review finali li fa Claude. Nel dubbio fa Claude, senza chiedere.
+Usa `fla` per ricerche, riassunti, traduzioni, documenti, analisi, compiti piccoli e per il codice che non è interfaccia: logica, bug, refactor, test. Anche i casi dubbi, solo su codice e testi.
+
+Claude fa tutte le interfacce, l'architettura critica, la sicurezza, i controlli finali e ciò su cui tutti i fallback falliscono.
 
 ## Comandi (Bash, timeout 600000)
-- `fla run <tipo> "<compito>" [--file f ...] [--bg]`, dove tipo è codice, piano, ricerca, riassunto, review, doc, traduzione, json (solo output JSON), analisi (ragionamento lungo, lento) o classifica (categoria/moderazione).
+- `fla run <tipo> "<compito>" [--file f ...] [--bg]`, dove tipo è codice, piano, ricerca, riassunto, review, doc, traduzione, json (solo output JSON), analisi (ragionamento lungo, lento), classifica (categoria/moderazione) o piccolo (compiti minimi).
   Senza `--bg` aspetta e stampa una riga: `ok <id> [modello] N righe · prima riga -> <file.md>`.
   Con `--bg` stampa `job <id> avviato`; lancia più job in parallelo.
 - `fla wait <id> [<id> ...]`: aspetta i job e stampa una riga per job.

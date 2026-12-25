@@ -11,6 +11,7 @@
 /statusline/cache/
 !/fla/
 /fla/jobs/
+/fla/freellm/state/
 /fla/riga/.claude-plugin/types/
 __pycache__/
 /app/screenshots/

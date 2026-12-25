@@ -14,7 +14,7 @@ export const GROUPS: { title: string; note?: string; parts: Part[] }[] = [
     { id: 'python', name: 'Python', desc: 'Serve a fla.', mb: 28, on: true },
   ] },
   { title: 'Modelli gratuiti', note: 'Dopo l\'installazione si aggiungono le chiavi, con la guida.', parts: [
-    { id: 'freellmapi', name: 'FreeLLMAPI', desc: 'Fa svolgere i compiti facili a modelli gratuiti e risparmia la tua quota di Claude.', mb: 110, on: true },
+    { id: 'freellmapi', name: 'FreeLLMAPI', desc: 'Fa svolgere ricerche, testi e codice a modelli gratuiti e risparmia la tua quota di Claude.', mb: 110, on: true },
   ] },
   { title: 'Design e animazioni', parts: [
     { id: 'openpencil', name: 'OpenPencil', desc: 'Disegna interfacce e animazioni.', mb: 18, on: true },
