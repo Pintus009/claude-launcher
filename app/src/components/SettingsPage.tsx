@@ -37,6 +37,15 @@ const onSigning = (f: () => void) => { signSubs.add(f); return () => { signSubs.
 const WARN_MIN = 10, WARN_MAX = 1000;
 const Group = ({ title, children }: { title: string; children: ReactNode }) => <section className="set-g"><h2>{title}</h2>{children}</section>;
 
+/** Con versioni precedenti «opus» e «sonnet» avviano ancora i 5.5. */
+const NEW_MODELS = [2, 1, 354];
+/** v: "2.1.354 (Claude Code)". Se non si legge, false. */
+const before = (v: string | null, min: number[]) => {
+  const n = /^(\d+)\.(\d+)\.(\d+)/.exec(v ?? '')?.slice(1).map(Number);
+  const i = min.findIndex((x, k) => n?.[k] !== x);
+  return !!n && i >= 0 && n[i] < min[i];
+};
+
 const BAR_WHAT = 'Contesto, 5 ore e settimana sotto Claude.';
 const barText = (x: Extras | null) => !x ? 'Lettura…'
   : x.bar === 'off' ? <>Spenta. {BAR_WHAT} Senza, il launcher non può leggere i limiti del piano.{x.error && <span className="fld-err"> In un account è rimasta: {x.error}.</span>}</>
@@ -227,7 +236,7 @@ export function SettingsPage() {
       <Updates />
 
       <Group title="Claude Code">
-        <Item title="Versione" desc={claude ? (claude.exe ? claude.version ?? 'sconosciuta' : claude.npm ? 'La copia installata con npm è troppo vecchia o incompleta.' : 'Non è installato su questo PC.') : 'Lettura…'}>
+        <Item title="Versione" desc={claude ? (claude.exe ? <>{claude.version ?? 'sconosciuta'}{before(claude.version, NEW_MODELS) && '. Per Opus 5.6 e Sonnet 5.6 serve la 2.1.354 o più recente: aggiornalo con «claude update».'}</> : claude.npm ? 'La copia installata con npm è troppo vecchia o incompleta.' : 'Non è installato su questo PC.') : 'Lettura…'}>
           {() => claude && !claude.exe && <Btn kind="primary" className={installing ? 'lavora' : ''} disabled={installing} onClick={() => void install()}>{installing ? 'Installazione…' : 'Installa Claude Code'}</Btn>}
         </Item>
         <Item title="Prepara questo PC" desc="Installa Git, Node.js, FreeLLMAPI, gli strumenti di design e il resto. Mostra che cosa c'è già.">

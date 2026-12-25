@@ -26,7 +26,7 @@ const SECTIONS: { title: string; steps: string[] }[] = [
     'Passa il mouse su un valore, o raggiungilo con la tastiera, e la riga lì sotto spiega cosa cambia e quanto consuma.',
     'Sforzo va da Basso a Massimo. Più sforzo significa più ragionamento e più token per risposta.',
     'Ultracode fa lavorare più agenti insieme sui compiti importanti e consuma molta più quota.',
-    'Velocità Fast vale solo con Opus e usa crediti extra.',
+    'Velocità Fast usa crediti extra e compare solo se l\'Opus in uso la offre. Opus 5.6 per ora non ce l\'ha: nella sessione scrivi /model claude-opus-5-5 e poi /fast.',
     'Permessi va da “Chiedi sempre” a “Bypass”, che non chiede conferme. I permessi non cambiano il consumo di token.',
     'Ogni scelta viene ricordata per quel progetto.',
     'Una modalità che il tuo piano o la tua versione di Claude Code non offre non compare, e torna da sola quando è disponibile. L\'elenco con i motivi è in Impostazioni, alla voce Claude Code.',

@@ -1132,12 +1132,12 @@ struct LaunchOpts {
 }
 
 /// Le impostazioni del progetto valgono più di quelle dell'account: senza guardarle, un progetto con
-/// `ultracode: true` partirebbe acceso anche con l'interruttore spento. Lo stesso per velocità e lingua.
+/// `ultracode: true` partirebbe acceso anche con l'interruttore spento. Lo stesso per velocità, lingua e workflow.
 fn with_project_settings(user: Option<Value>, project: &Path) -> Value {
     let mut v = user.filter(Value::is_object).unwrap_or_else(|| json!({}));
     for f in ["settings.json", "settings.local.json"] {
         let Some(s) = read_json(&project.join(".claude").join(f)) else { continue };
-        for k in ["ultracode", "fastMode", "language"] {
+        for k in ["ultracode", "fastMode", "language", "enableWorkflows"] {
             if let Some(x) = s.get(k).filter(|x| !x.is_null()) {
                 v[k] = x.clone();
             }
@@ -1159,6 +1159,10 @@ fn settings_json(opts: &LaunchOpts, user_settings: &Value) -> Value {
     // Chiave a parte, non `--effort ultracode`: quello porterebbe lo sforzo a xhigh. Spento esplicito come sopra.
     if opts.ultracode {
         v.insert("ultracode".to_string(), json!(true));
+        // senza i workflow ultracode non fa niente, e sul piano Pro sono spenti finché non lo si chiede: accesi solo per questa sessione
+        if user_settings["enableWorkflows"] != json!(true) {
+            v.insert("enableWorkflows".to_string(), json!(true));
+        }
     } else if user_settings["ultracode"].as_bool() == Some(true) {
         v.insert("ultracode".to_string(), json!(false));
     }
@@ -1406,8 +1410,8 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     if let Ok(exe) = claude_exe() {
         s.push_str(&format!(" -Exe \"{}\"", exe.display()));
     }
-    // solo per l'indicatore: a Claude Code lo dice --settings
-    if opts.ultracode {
+    // solo per l'indicatore: a Claude Code lo dice --settings. Con i workflow bloccati non parte, e la barra non deve dirlo acceso
+    if opts.ultracode && !workflows_blocked(&settings, &read_json(&managed_settings()).unwrap_or(Value::Null)) {
         s.push_str(" -Ultracode");
     }
     for a in args {
@@ -2893,18 +2897,35 @@ fn cli() -> Cli {
     }
     c
 }
+/// L'Opus che `--model opus` avvia con questa versione, dalla «Version history» della pagina (dalla più nuova): lo stesso alias è
+/// Opus 5.5 fino alla 2.1.353 e Opus 5.6 dopo. Le righe che valgono solo per altri fornitori non contano.
+fn opus_of(models: &str, version: &str) -> Option<String> {
+    let have = version_of(version)?;
+    models.lines().find_map(|l| {
+        let (v, said) = l.strip_prefix("| v")?.split_once(" | ")?;
+        if version_of(v.trim())? > have {
+            return None;
+        }
+        let rest = said.split_once("`opus` resolves to Opus ")?.1;
+        let n = rest.split(|c: char| !c.is_ascii_digit() && c != '.').next()?;
+        let after = &rest[n.len()..];
+        (!after.starts_with(" on ") || after.starts_with(" on the Anthropic API")).then(|| format!("Opus {}", n.trim_end_matches('.')))
+    })
+}
 /// L'Opus in uso ha la modalità veloce? None se le pagine mancano o sono cambiate.
-fn opus_has_fast(fast: &str, models: &str) -> Option<bool> {
-    let opus = models.lines().find_map(|l| l.strip_prefix("| Anthropic API |"))?.split('|').map(str::trim).find(|c| c.starts_with("Opus "))?;
+fn opus_has_fast(fast: &str, models: &str, version: &str) -> Option<bool> {
+    let opus = opus_of(models, version)?;
     let said = fast.lines().find_map(|l| l.split_once("fast mode is supported on "))?.1.split(". ").next()?;
     let names: Vec<&str> = said.split(',').map(|x| x.trim().trim_start_matches("and ").trim_end_matches('.').trim()).collect();
-    names.iter().any(|n| n.starts_with("Opus ")).then(|| names.contains(&opus))
+    names.iter().any(|n| n.starts_with("Opus ")).then(|| names.contains(&opus.as_str()))
 }
 
 struct ModeFacts<'a> {
     cli: &'a Cli,
     /// Impostazioni dalla meno alla più forte: utente, progetto, progetto locale, gestite.
     settings: &'a [Value],
+    /// Solo le gestite: valgono più di --settings, quindi più di ciò che chiede il launcher.
+    managed: &'a Value,
     /// .claude.json: piano e crediti di utilizzo.
     state: &'a Value,
     opus_fast: Option<bool>,
@@ -2915,11 +2936,21 @@ struct ModeFacts<'a> {
     /// Secondi.
     now: u64,
 }
+fn env_set(s: &Value, k: &str) -> bool {
+    matches!(&s["env"][k], Value::String(x) if !matches!(x.as_str(), "" | "0" | "false"))
+}
+/// Workflow spenti da qualcosa che vale più di --settings: ultracode non partirebbe. Piano Pro o `enableWorkflows: false`
+/// dell'utente non contano, perché con ultracode i workflow li accende settings_json.
+fn workflows_blocked(settings: &[Value], managed: &Value) -> bool {
+    let off = |s: &Value| s["disableWorkflows"] == true || env_set(s, "CLAUDE_CODE_DISABLE_WORKFLOWS");
+    settings.iter().any(off) || off(managed) || managed["enableWorkflows"] == false
+}
+/// Prima versione di Claude Code con i workflow.
+const WORKFLOWS_MIN: [u32; 3] = [2, 1, 154];
 fn hidden_modes(f: &ModeFacts) -> Vec<Value> {
     let mut out: Vec<(&str, &str, String)> = vec![];
     let any = |t: &dyn Fn(&Value) -> bool| f.settings.iter().any(t);
-    let last = |k: &str| f.settings.iter().rev().find_map(|s| s[k].as_bool());
-    let env_on = |k: &str| any(&|s| matches!(&s["env"][k], Value::String(x) if !matches!(x.as_str(), "" | "0" | "false")));
+    let env_on = |k: &str| any(&|s| env_set(s, k));
     let old = "Questa versione di Claude Code non lo accetta";
 
     for p in PERMS {
@@ -2954,10 +2985,13 @@ fn hidden_modes(f: &ModeFacts) -> Vec<Value> {
     let pro = who["organizationType"] == "claude_pro";
     let no_credit = who["hasExtraUsageEnabled"] == false;
 
-    let allowed: Vec<&str> = f.settings.iter().filter_map(|s| s["availableModels"].as_array()).flatten().filter_map(Value::as_str).collect();
+    // un elenco nelle gestite vale da solo: utente e progetto non lo allargano
+    let lists: Vec<&Value> = if f.managed["availableModels"].is_array() { vec![f.managed] } else { f.settings.iter().collect() };
+    let allowed: Vec<&str> = lists.iter().filter_map(|s| s["availableModels"].as_array()).flatten().filter_map(Value::as_str).collect();
+    let denied = |m: &str| f.managed["deniedModels"].as_array().is_some_and(|l| l.iter().any(|x| x == m));
     for m in MODELS {
         let fits = |a: &&str| *a == m || a.contains(&format!("-{m}-")) || m == "opus" && matches!(*a, "best" | "opusplan");
-        if !allowed.is_empty() && !allowed.iter().any(|a| fits(a)) {
+        if denied(m) || !allowed.is_empty() && !allowed.iter().any(|a| fits(a)) {
             out.push(("model", m, "Non è tra i modelli permessi dalle impostazioni".into()));
         } else if m == "fable" && pro && no_credit {
             out.push(("model", m, "Non è incluso nel piano Pro: servono i crediti di utilizzo".into()));
@@ -2979,15 +3013,10 @@ fn hidden_modes(f: &ModeFacts) -> Vec<Value> {
         out.push(("speed", "fast", w.into()));
     }
 
-    let flows = if any(&|s| s["disableWorkflows"] == true) || env_on("CLAUDE_CODE_DISABLE_WORKFLOWS") || last("enableWorkflows") == Some(false) {
-        Some("I workflow sono spenti nelle impostazioni di Claude Code")
-    } else if pro && last("enableWorkflows").is_none() {
-        Some("Con il piano Pro va acceso «Dynamic workflows» in /config")
-    } else {
-        None
-    };
-    if let Some(w) = flows {
-        out.push(("ultracode", "on", w.into()));
+    if !f.cli.version.is_empty() && !at_least(&f.cli.version, WORKFLOWS_MIN) {
+        out.push(("ultracode", "on", old.into()));
+    } else if workflows_blocked(f.settings, f.managed) {
+        out.push(("ultracode", "on", "I workflow sono spenti nelle impostazioni di Claude Code".into()));
     }
 
     // solo i modelli: sforzo e permessi possono cambiarli un progetto o l'utente prima del primo messaggio.
@@ -3007,7 +3036,10 @@ fn hidden_modes(f: &ModeFacts) -> Vec<Value> {
 fn refresh_mode_docs(app: tauri::AppHandle) {
     static TRIED: Mutex<u64> = Mutex::new(0);
     let dir = docs_dir();
-    let old: Vec<&str> = MODE_DOCS.into_iter().filter(|k| doc_stale(&dir.join(format!("{k}.md")))).collect();
+    // con un'altra versione di Claude Code gli alias possono indicare modelli nuovi: le pagine si riprendono subito
+    let (mark, version) = (dir.join("modes-version.txt"), cli().version);
+    let other = !version.is_empty() && read_text_file(&mark).unwrap_or_default().trim() != version;
+    let old: Vec<&str> = MODE_DOCS.into_iter().filter(|k| other || doc_stale(&dir.join(format!("{k}.md")))).collect();
     let now = ms(SystemTime::now());
     {
         let mut t = TRIED.lock().unwrap();
@@ -3017,7 +3049,11 @@ fn refresh_mode_docs(app: tauri::AppHandle) {
         *t = now;
     }
     std::thread::spawn(move || {
-        if old.iter().filter(|k| fetch_doc(&dir.join(format!("{k}.md")), k)).count() > 0 {
+        let got = old.iter().filter(|k| fetch_doc(&dir.join(format!("{k}.md")), k)).count();
+        if other && got == old.len() {
+            let _ = fs::write(&mark, &version);
+        }
+        if got > 0 {
             let _ = app.emit("modes", ());
         }
     });
@@ -3031,15 +3067,20 @@ fn modes(app: tauri::AppHandle, path: Option<String>) -> Vec<Value> {
         let pc = Path::new(&p).join(".claude");
         files.extend([pc.join("settings.json"), pc.join("settings.local.json")]);
     }
-    files.push(managed_settings());
-    let settings: Vec<Value> = files.iter().filter_map(|f| read_json(f)).collect();
+    let managed = read_json(&managed_settings()).unwrap_or(Value::Null);
+    let settings: Vec<Value> = files.iter().filter_map(|f| read_json(f)).chain([managed.clone()]).collect();
     let doc = |k: &str| read_text_file(&docs_dir().join(format!("{k}.md"))).unwrap_or_default();
     let snap = snapshot_now();
+    let cli = cli();
+    // `opus` fissato a mano su un'altra versione: le pagine non dicono quale
+    let pin = "ANTHROPIC_DEFAULT_OPUS_MODEL";
+    let pinned = std::env::var_os(pin).is_some_and(|v| !v.is_empty()) || settings.iter().any(|s| env_set(s, pin));
     hidden_modes(&ModeFacts {
-        cli: &cli(),
+        cli: &cli,
         settings: &settings,
+        managed: &managed,
         state: &read_json(&claude_json()).unwrap_or(Value::Null),
-        opus_fast: opus_has_fast(&doc(MODE_DOCS[0]), &doc(MODE_DOCS[1])),
+        opus_fast: if pinned { None } else { opus_has_fast(&doc(MODE_DOCS[0]), &doc(MODE_DOCS[1]), &cli.version) },
         env_key: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())),
         faults: &snap["faults"],
         now: ms(SystemTime::now()) / 1000,
@@ -3296,8 +3337,11 @@ mod tests {
         let v = with_project_settings(Some(json!({"language": "it"})), &dir);
         assert_eq!(v, json!({"language": "it", "ultracode": true}));
         assert_eq!(settings_json(&LaunchOpts::default(), &v), json!({"ultracode": false}));
-        fs::write(dir.join(".claude/settings.local.json"), r#"{"ultracode": false}"#).unwrap();
-        assert_eq!(with_project_settings(None, &dir), json!({"ultracode": false}));
+        fs::write(dir.join(".claude/settings.local.json"), r#"{"ultracode": false, "enableWorkflows": false}"#).unwrap();
+        // acceso nell'account ma spento dal progetto: va richiesto
+        let v = with_project_settings(Some(json!({"enableWorkflows": true})), &dir);
+        assert_eq!(v, json!({"ultracode": false, "enableWorkflows": false}));
+        assert_eq!(settings_json(&LaunchOpts { ultracode: true, ..Default::default() }, &v), json!({"ultracode": true, "enableWorkflows": true}));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3317,11 +3361,14 @@ mod tests {
         assert_eq!(v, json!({"fastMode": false}));
 
         let opts = LaunchOpts { effort: "medium".into(), ultracode: true, ..Default::default() };
-        assert_eq!(settings_json(&opts, &json!({})), json!({"ultracode": true}));
+        assert_eq!(settings_json(&opts, &json!({})), json!({"ultracode": true, "enableWorkflows": true}));
+        assert_eq!(settings_json(&opts, &json!({"enableWorkflows": false})), json!({"ultracode": true, "enableWorkflows": true}));
+        assert_eq!(settings_json(&opts, &json!({"enableWorkflows": true})), json!({"ultracode": true}));
         assert_eq!(claude_args(&opts, None), vec!["--effort", "medium"]);
         let opts = LaunchOpts::default();
         assert_eq!(settings_json(&opts, &json!({"ultracode": true})), json!({"ultracode": false}));
         assert_eq!(settings_json(&opts, &json!({"ultracode": false})), json!({}));
+        assert_eq!(settings_json(&opts, &json!({"enableWorkflows": false})), json!({}));
     
         let opts = LaunchOpts { language: Some("it".into()), ..Default::default() };
         let v = settings_json(&opts, &json!({"language": "it"}));
@@ -3694,29 +3741,46 @@ mod tests {
 
     #[test]
     fn fast_from_docs() {
-        let models = "| Provider | `opus` |\n| Anthropic API | Opus 5.6 | Sonnet 5.6 | Haiku 5.5 |\n";
-        let f = |s: &str| opus_has_fast(&format!("x\nOn the Anthropic API, fast mode is supported on {s}. It isn't there for [Opus 5.6](#x). Altro\n"), models);
+        let models = "| Version | Change |\n| v2.1.354 | `opus` resolves to Opus 5.6 and `sonnet` to Sonnet 5.6. In Claude apps |\n| v2.1.332 | `opus` and `default` on Foundry resolve to Opus 5.5 |\n| v2.1.280 | `opus` resolves to Opus 5.5 on the Anthropic API, Claude Platform on AWS |\n| v2.1.207 | `opus` resolves to Opus 4.8 on Claude Platform on AWS |\n| v2.1.154 | `opus` resolves to Opus 4.8 on the Anthropic API |\n";
+        let opus = |v: &str| opus_of(models, v);
+        assert_eq!((opus("2.1.360").as_deref(), opus("2.1.354").as_deref()), (Some("Opus 5.6"), Some("Opus 5.6")));
+        assert_eq!((opus("2.1.353").as_deref(), opus("2.1.210").as_deref()), (Some("Opus 5.5"), Some("Opus 4.8")));
+        assert_eq!((opus("2.1.100"), opus("")), (None, None));
+        let f = |s: &str| opus_has_fast(&format!("x\nOn the Anthropic API, fast mode is supported on {s}. It isn't there for [Opus 5.6](#x). Altro\n"), models, "2.1.354");
+        assert_eq!(opus_has_fast("fast mode is supported on Fable 5.2, Opus 5.5, and Opus 5. x", models, "2.1.353"), Some(true));
         assert_eq!(f("Fable 5.2, Opus 5.5, and Opus 5"), Some(false));
         assert_eq!(f("Fable 5.2, Opus 5.6, and Opus 5.5"), Some(true));
         assert_eq!(f("Fable 5.2 and Opus 5.6"), None); // elenco scritto in un altro modo: nel dubbio non dice niente
         assert_eq!(f("every model"), None);
-        assert_eq!(opus_has_fast("", models), None);
-        assert_eq!(opus_has_fast("fast mode is supported on Opus 5.", ""), None);
+        assert_eq!(opus_has_fast("", models, "2.1.354"), None);
+        assert_eq!(opus_has_fast("fast mode is supported on Opus 5.", "", "2.1.354"), None);
     }
 
     #[test]
     fn modes_hide_and_come_back() {
         let cli = Cli { version: "2.1.354".into(), perms: ["acceptEdits", "auto", "bypassPermissions", "manual", "plan"].map(String::from).to_vec(), efforts: EFFORTS.map(String::from).to_vec() };
         let run = |cli: &Cli, settings: &[Value], state: Value, opus_fast: Option<bool>, faults: Value| -> Vec<String> {
-            hidden_modes(&ModeFacts { cli, settings, state: &state, opus_fast, env_key: false, faults: &faults, now: 1_000_000 }).iter().map(|m| format!("{}:{}", m["kind"].as_str().unwrap(), m["value"].as_str().unwrap())).collect()
+            hidden_modes(&ModeFacts { cli, settings, managed: &Value::Null, state: &state, opus_fast, env_key: false, faults: &faults, now: 1_000_000 }).iter().map(|m| format!("{}:{}", m["kind"].as_str().unwrap(), m["value"].as_str().unwrap())).collect()
         };
         let acc = |kind: &str, extra: bool| json!({ "penguinModeOrgEnabled": extra, "oauthAccount": { "organizationType": kind, "hasExtraUsageEnabled": extra } });
-        let on = [json!({ "enableWorkflows": true })];
         // Pro senza crediti; con i crediti torna Fable, Fast solo se l'Opus in uso ce l'ha
-        assert_eq!(run(&cli, &on, acc("claude_pro", false), Some(false), Value::Null), ["model:fable", "speed:fast"]);
-        assert_eq!(run(&cli, &on, acc("claude_pro", true), Some(false), Value::Null), ["speed:fast"]);
-        assert!(run(&cli, &on, acc("claude_pro", true), Some(true), Value::Null).is_empty());
-        assert_eq!(run(&cli, &[], acc("claude_pro", true), None, Value::Null), ["ultracode:on"]);
+        assert_eq!(run(&cli, &[], acc("claude_pro", false), Some(false), Value::Null), ["model:fable", "speed:fast"]);
+        assert_eq!(run(&cli, &[], acc("claude_pro", true), Some(false), Value::Null), ["speed:fast"]);
+        assert!(run(&cli, &[], acc("claude_pro", true), Some(true), Value::Null).is_empty());
+        // ultracode resta anche se l'utente ha spento i workflow: lo impediscono solo disableWorkflows, la variabile e le gestite
+        assert!(run(&cli, &[json!({ "enableWorkflows": false })], acc("claude_pro", true), None, Value::Null).is_empty());
+        assert_eq!(run(&cli, &[json!({ "env": { "CLAUDE_CODE_DISABLE_WORKFLOWS": "1" } })], Value::Null, None, Value::Null), ["ultracode:on"]);
+        let no = json!({ "enableWorkflows": false });
+        let company = ModeFacts { cli: &cli, settings: &[], managed: &no, state: &Value::Null, opus_fast: None, env_key: false, faults: &Value::Null, now: 0 };
+        assert_eq!(hidden_modes(&company).len(), 1);
+        // elenco dell'azienda: l'utente non lo allarga; una famiglia bloccata sparisce, una sola versione no
+        let rules = json!({ "availableModels": ["sonnet", "haiku", "fable"], "deniedModels": ["haiku", "claude-sonnet-5-5"] });
+        let mine = [json!({ "availableModels": ["opus"] }), rules.clone()];
+        let company = ModeFacts { settings: &mine, managed: &rules, ..company };
+        assert_eq!(hidden_modes(&company).iter().map(|m| m["value"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["opus", "haiku"]);
+        let v = |v: &str| Cli { version: v.into(), ..cli.clone() };
+        assert_eq!(run(&v("2.1.153"), &[], Value::Null, None, Value::Null), ["ultracode:on"]);
+        assert!(run(&v("2.1.154"), &[], Value::Null, None, Value::Null).is_empty());
         assert_eq!(run(&cli, &[], acc("claude_max", false), None, Value::Null), ["speed:fast"]);
         // niente dati, o una chiave API: resta tutto
         assert!(run(&Cli::default(), &[], Value::Null, None, Value::Null).is_empty());
@@ -3729,7 +3793,7 @@ mod tests {
         // difetto visto due volte: nascosto finché non cambia versione o passa una settimana
         let fault = |n: u32, version: &str, at: u64| json!({ "model:haiku": { "n": n, "version": version, "at": at }, "perm:auto": { "n": n, "version": version, "at": at } });
         assert_eq!(run(&cli, &[], Value::Null, None, fault(2, "2.1.354", 999_000)), ["model:haiku"]);
-        let key = ModeFacts { cli: &cli, settings: &[], state: &acc("claude_pro", false), opus_fast: None, env_key: true, faults: &Value::Null, now: 0 };
+        let key = ModeFacts { cli: &cli, settings: &[], managed: &Value::Null, state: &acc("claude_pro", false), opus_fast: None, env_key: true, faults: &Value::Null, now: 0 };
         assert!(hidden_modes(&key).is_empty());
         for f in [fault(1, "2.1.354", 999_000), fault(2, "2.1.353", 999_000), fault(5, "2.1.354", 1000)] {
             assert!(run(&cli, &[], Value::Null, None, f).is_empty());

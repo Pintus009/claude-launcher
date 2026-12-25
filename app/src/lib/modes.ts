@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { api, type HiddenMode } from './api';
 
-const KEY = 'modes';
+const KEY = 'modes-2'; // cambia con le regole: un elenco calcolato con quelle vecchie nasconderebbe voci disponibili
 // l'ultimo elenco noto: all'apertura le voci nascoste non compaiono per un attimo
 const before = (): HiddenMode[] => { try { const l = JSON.parse(localStorage.getItem(KEY) ?? '[]'); return Array.isArray(l) ? l : []; } catch { return []; } };
 
