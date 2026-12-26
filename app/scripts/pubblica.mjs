@@ -69,6 +69,7 @@ const versions = {
   'package.json': JSON.parse(text('package.json')).version, 'package-lock.json': lock.version, 'package-lock.json, radice': lock.packages[''].version,
   'Cargo.toml': ver('src-tauri/Cargo.toml', /^version = "(.+?)"/m), 'Cargo.lock': ver('src-tauri/Cargo.lock', /name = "claude-launcher"\r?\nversion = "(.+?)"/),
   'stato/Cargo.toml': ver('src-tauri/stato/Cargo.toml', /^version = "(.+?)"/m), 'stato/Cargo.lock': ver('src-tauri/stato/Cargo.lock', /name = "claude-stato"\r?\nversion = "(.+?)"/),
+  'schermo/Cargo.toml': ver('src-tauri/schermo/Cargo.toml', /^version = "(.+?)"/m), 'schermo/Cargo.lock': ver('src-tauri/schermo/Cargo.lock', /name = "claude-schermo"\r?\nversion = "(.+?)"/),
 };
 for (const [f, v] of Object.entries(versions)) if (v !== V) stop(`${f} dice ${v}, tauri.conf.json dice ${V}`);
 // con questi il setup ritrova la cartella già installata: cambiarli lascerebbe due copie
@@ -81,6 +82,7 @@ if (!/noreply\.github\.com$/.test(run('git', ['config', 'user.email']))) stop('g
 run('npx', ['tsc', '--noEmit'], { shell: true });
 run('node', ['scripts/contrasto.mjs']);
 run('cargo', ['test', '--lib'], { cwd: join(app, 'src-tauri') });
+run('cargo', ['test'], { cwd: join(app, 'src-tauri', 'schermo') });
 run('node', ['scripts/licenze.mjs']); // se cambia un file, il controllo qui sotto se ne accorge
 const dirty = run('git', ['status', '--porcelain'], { cwd: root });
 if (process.argv.includes('--controlla')) { console.log(`Controlli della ${V} riusciti.${dirty ? ' Ci sono modifiche fuori da git.' : ''}`); process.exit(0); }

@@ -10,6 +10,7 @@ import { useApp } from '../ctx';
 import { Btn, IconBtn, Roll, Segments, Select, Stops, Switch } from './ui';
 
 const ULTRA_HINT = 'Più agenti insieme sui lavori importanti. Con fla usa i modelli gratuiti, senza fla consuma molta più quota.';
+const SCREEN_HINT = 'Usa schermo, mouse e tastiera, con il tuo permesso per ogni app. Consuma molta quota.';
 const ACCOUNT_HINT = 'Ogni account ha il suo accesso, le sue sessioni e le sue impostazioni.';
 
 type Props = {
@@ -27,7 +28,7 @@ export function Launch({ path, cfg, setCfg, warn, last, loading, noClaude, onNew
   useTick(!!lastLive);
   const accounts: Account[] = db.settings.accounts ?? [];
   const open = (f: (p: string) => Promise<void>) => void f(path).catch((e) => toast(String(e), 'error'));
-  const [hint, setHint] = useState<{ name: string; text: string } | null>(null);
+  const [hint, setHint] = useState<Hint>(null);
   const show = (o: Opt | null) => setHint(o && { name: o.label, text: o.hint });
   const model = optOf(MODELS, cfg.model);
   const h = hint ?? { name: model.label, text: model.hint };
@@ -63,10 +64,8 @@ export function Launch({ path, cfg, setCfg, warn, last, loading, noClaude, onNew
       <div className="opts">
         <Segments label="Modello" value={cfg.model} options={shownOf(MODELS, 'model', hidden)} onChange={(v) => setCfg({ model: v })} onHint={show} />
         <Stops label="Sforzo" value={cfg.effort} options={shownOf(EFFORTS, 'effort', hidden)} onChange={(v) => setCfg({ effort: v })} onHint={show} />
-        {!hidden.some((m) => m.kind === 'ultracode') && <div className="pick" onMouseEnter={() => setHint({ name: 'Ultracode', text: ULTRA_HINT })} onMouseLeave={() => setHint(null)} onFocus={() => setHint({ name: 'Ultracode', text: ULTRA_HINT })} onBlur={() => setHint(null)}>
-          <span className="pick-l" aria-hidden>Ultracode</span>
-          <span className="pick-c"><Switch checked={cfg.ultracode} onChange={(v) => setCfg({ ultracode: v })} label="Ultracode" hideLabel description={ULTRA_HINT} /><span aria-hidden>{cfg.ultracode ? 'Attivo' : 'Spento'}</span></span>
-        </div>}
+        {!hidden.some((m) => m.kind === 'ultracode') && <Flag label="Ultracode" text={ULTRA_HINT} on={cfg.ultracode} set={(v) => setCfg({ ultracode: v })} onHint={setHint} />}
+        {!hidden.some((m) => m.kind === 'screen') && <Flag label="Controllo PC" text={SCREEN_HINT} on={cfg.screen} set={(v) => setCfg({ screen: v })} onHint={setHint} />}
         {speeds.length > 1 && <Segments
           label="Velocità" value={cfg.speed} options={speeds} onChange={(v) => setCfg({ speed: v })} onHint={show}
           off={cfg.model !== 'opus' ? { fast: 'Fast vale solo con Opus.' } : undefined}
@@ -87,6 +86,18 @@ export function Launch({ path, cfg, setCfg, warn, last, loading, noClaude, onNew
         <p className="hint" title={h.text}><span key={h.name}><b>{h.name}</b>{h.text}</span></p>
       </div>
     </section>
+  );
+}
+
+type Hint = { name: string; text: string } | null;
+/** Opzione acceso/spento, con la spiegazione nella riga sotto. */
+function Flag({ label, text, on, set, onHint }: { label: string; text: string; on: boolean; set: (v: boolean) => void; onHint: (h: Hint) => void }) {
+  const show = () => onHint({ name: label, text }), hide = () => onHint(null);
+  return (
+    <div className="pick" onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
+      <span className="pick-l" aria-hidden>{label}</span>
+      <span className="pick-c"><Switch checked={on} onChange={set} label={label} hideLabel description={text} /><span aria-hidden>{on ? 'Attivo' : 'Spento'}</span></span>
+    </div>
   );
 }
 

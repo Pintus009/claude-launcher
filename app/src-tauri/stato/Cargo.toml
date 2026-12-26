@@ -1,6 +1,6 @@
 [package]
 name = "claude-stato"
-version = "5.6.2"
+version = "5.7.0"
 license = "MIT"
 description = "Status line for Claude Code, bundled with Claude Launcher"
 edition = "2021"

@@ -943,6 +943,68 @@ fn stato_ready() -> Result<PathBuf, String> {
         Err(e) => Err(placed.err().unwrap_or_else(|| e.to_string())),
     }
 }
+// ---------- controllo del PC ----------
+/// Server MCP che vede lo schermo e usa mouse e tastiera (sorgenti in schermo/). Lo avvia Claude Code, solo nelle sessioni in cui è acceso.
+const SCHERMO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/claude-schermo.exe"));
+/// Nome del server: `computer-use` è riservato a quello di Anthropic, che nel terminale c'è solo su macOS.
+const SCHERMO_MCP: &str = "schermo";
+/// Con l'impronta nel nome: resta in uso per tutta la sessione, e un exe in uso non si può sostituire.
+fn schermo_exe() -> PathBuf {
+    bin_dir().join(format!("claude-schermo-{:016x}.exe", fnv1a_bytes(SCHERMO)))
+}
+/// Mette a posto il server e prova che parta (un antivirus può bloccarlo).
+fn schermo_ready() -> Result<PathBuf, String> {
+    let exe = schermo_exe();
+    place(&exe, SCHERMO)?;
+    match hidden_cmd(&exe.to_string_lossy()).arg("--prova").stdin(Stdio::null()).output() {
+        Ok(o) if o.status.success() && o.stdout.starts_with(b"claude-schermo ") => Ok(exe),
+        Ok(o) => Err(format!("il programma non parte ({})", o.status)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+/// File per --mcp-config. Gli strumenti si caricano subito: sono pochi, e cercarli a ogni passo costerebbe di più.
+fn schermo_config(exe: &Path) -> Value {
+    json!({ "mcpServers": { SCHERMO_MCP: { "type": "stdio", "command": exe.to_string_lossy(), "args": [], "alwaysLoad": true } } })
+}
+/// Toglie le versioni di prima. Quelle in uso non si lasciano cancellare: tocca alla prossima apertura.
+fn schermo_clean(dir: &Path, keep: &Path) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n.starts_with("claude-schermo-") && n.ends_with(".exe") && e.path() != keep {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+/// Perché l'amministratore non lo permette. Con le prime due Claude Code non partirebbe proprio.
+fn schermo_blocked(settings: &[Value], managed: &Value, managed_mcp: bool) -> Option<&'static str> {
+    let named = |l: &Value| l.as_array().is_some_and(|l| l.iter().any(|x| x["serverName"] == SCHERMO_MCP));
+    if managed_mcp || no_plugins(managed) {
+        return Some("L'amministratore del PC non permette di aggiungere strumenti a Claude Code");
+    }
+    if settings.iter().chain([managed]).any(|s| named(&s["deniedMcpServers"])) {
+        return Some("Bloccato nelle impostazioni di Claude Code (deniedMcpServers)");
+    }
+    let only = managed["allowManagedMcpServersOnly"] == json!(true);
+    let lists: Vec<&Value> = settings.iter().filter(|_| !only).chain([managed]).map(|s| &s["allowedMcpServers"]).filter(|l| l.is_array()).collect();
+    // con un comando nell'elenco conta solo quello, e il nostro percorso non può esserci
+    let by_command = lists.iter().filter_map(|l| l.as_array()).flatten().any(|x| x["serverCommand"].is_array());
+    (!lists.is_empty() && (by_command || !lists.iter().any(|l| named(l)))).then_some("Non è tra i server MCP permessi dalle impostazioni (allowedMcpServers)")
+}
+fn managed_mcp() -> bool {
+    managed_dir().join("managed-mcp.json").is_file()
+}
+/// Spento da /mcp in questo progetto: Claude Code se lo ricorda in .claude.json e non lo avvia più finché non si riaccende da lì.
+fn schermo_disabled(state: &Value, project: &str) -> bool {
+    let key = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    state["projects"].as_object().into_iter().flatten().filter(|(k, _)| key(k) == key(project)).any(|(_, v)| v["disabledMcpServers"].as_array().is_some_and(|l| l.iter().any(|x| x == SCHERMO_MCP)))
+}
+/// Disinstallando: chiude i server ancora aperti (solo quelli di questa cartella) e li toglie. Altrimenti Claude potrebbe ancora usare il PC.
+fn schermo_end(dir: &Path) {
+    let find = "Get-Process claude-schermo-* -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $env:SCHERMO_DIR }";
+    let script = format!("$p = @({find}); if ($p) {{ $p | Stop-Process -Force; $p | Wait-Process -Timeout 5 }}");
+    let _ = hidden_cmd("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("SCHERMO_DIR", dir).stdin(Stdio::null()).output();
+    schermo_clean(dir, Path::new(""));
+}
 /// File nominato in un comando che finisce con `name`, tra virgolette o no: node "C:/x y/statusline.js" -> C:/x y/statusline.js.
 fn path_in(command: &str, name: &str) -> Option<PathBuf> {
     let c = command.replace('\\', "/");
@@ -971,8 +1033,40 @@ fn session_settings(cfg: &Path, project: &Path) -> Vec<Value> {
     let pc = project.join(".claude");
     [cfg.join("settings.json"), pc.join("settings.json"), pc.join("settings.local.json")].iter().filter_map(|f| read_json(f)).collect()
 }
-fn managed_settings() -> PathBuf {
-    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_default()).join("ClaudeCode").join("managed-settings.json")
+fn managed_dir() -> PathBuf {
+    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_default()).join("ClaudeCode")
+}
+/// Unisce come Claude Code: valori singoli, vince l'ultimo; elenchi insieme, senza doppioni; blocchi chiave per chiave.
+fn merge_policy(a: &mut Value, b: Value) {
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => b.into_iter().for_each(|(k, v)| merge_policy(a.entry(k).or_insert(Value::Null), v)),
+        (Value::Array(a), Value::Array(b)) => b.into_iter().for_each(|v| if !a.contains(&v) { a.push(v) }),
+        (a, b) => *a = b,
+    }
+}
+/// managed-settings.json, poi i file di managed-settings.d in ordine alfabetico.
+fn managed_files(dir: &Path) -> Value {
+    let mut v = read_json(&dir.join("managed-settings.json")).unwrap_or(Value::Null);
+    let mut more: Vec<PathBuf> = fs::read_dir(dir.join("managed-settings.d")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    more.retain(|p| p.extension().is_some_and(|x| x == "json") && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')));
+    more.sort();
+    more.iter().filter_map(|p| read_json(p)).for_each(|x| merge_policy(&mut v, x));
+    v
+}
+/// Vale la prima fonte che dice qualcosa, a meno che chiedano di unirle. `sources`: dalla più forte.
+fn policy(sources: Vec<Value>) -> Value {
+    let says = |v: &Value| v.as_object().is_some_and(|o| o.iter().any(|(k, v)| !v.is_null() && k != "wslInheritsWindowsSettings" && k != "managedSourcesBehavior"));
+    if sources.iter().any(|v| v["managedSourcesBehavior"] == "merge") {
+        let mut out = Value::Null;
+        sources.into_iter().rev().filter(|v| v.is_object()).for_each(|v| merge_policy(&mut out, v));
+        return out;
+    }
+    sources.into_iter().find(says).unwrap_or(Value::Null)
+}
+/// Impostazioni dell'amministratore: registro del PC, file, registro dell'utente. Quelle mandate da claude.ai non si vedono da qui.
+fn managed() -> Value {
+    let reg = |user| win::claude_policy(user).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    policy(vec![reg(false), managed_files(&managed_dir()), reg(true)])
 }
 /// Da questa versione Claude Code dà alla barra i limiti del piano.
 const LIMITS_MIN: [u32; 3] = [2, 1, 80];
@@ -1039,7 +1133,7 @@ fn fla_missing() -> Vec<&'static str> {
     if !at_least(&cli().version, PLUGIN_MIN) {
         v.push("Claude Code 2.1.287 o più recente");
     }
-    if no_plugins(&read_json(&managed_settings()).unwrap_or(Value::Null)) {
+    if no_plugins(&managed()) {
         v.push("il permesso dell'amministratore per i plugin");
     }
     v
@@ -1062,7 +1156,7 @@ fn bar_state(on: bool, ready: bool, settings: &[Value], managed: &Value, version
 }
 fn bar_now(on: bool, settings: &[Value]) -> (&'static str, Option<String>) {
     let ready = stato_ready();
-    (bar_state(on, ready.is_ok(), settings, &read_json(&managed_settings()).unwrap_or(Value::Null), &cli().version), ready.err())
+    (bar_state(on, ready.is_ok(), settings, &managed(), &cli().version), ready.err())
 }
 /// Barra e fla per Impostazioni. bar: bar_state; outside: c'è anche nelle sessioni aperte a mano. fla: wired (collegato a mano), on, off.
 #[tauri::command(async)]
@@ -1112,6 +1206,7 @@ fn refresh_extras() {
     if let Some(on) = barra::on() {
         barra::sync(on);
     }
+    schermo_clean(&bin_dir(), &schermo_exe());
     if fla_on() {
         let _ = fla_place();
     } else if open_sessions().is_empty() {
@@ -1159,6 +1254,8 @@ struct LaunchOpts {
     model: String,
     effort: String,
     ultracode: bool,
+    /// Controllo del PC: aggiunge il server `schermo`.
+    screen: bool,
     perm: String,
     speed: String,
     language: Option<String>,
@@ -1214,6 +1311,11 @@ fn settings_json(opts: &LaunchOpts, user_settings: &Value) -> Value {
         v.insert("ultracode".to_string(), json!(false));
     }
 
+    // il permesso lo chiede il server, app per app: qui si chiederebbe due volte
+    if opts.screen {
+        v.insert("permissions".to_string(), json!({ "allow": [format!("mcp__{SCHERMO_MCP}")] }));
+    }
+
     if let Some(lang) = opts.language.as_deref().filter(|l| !l.is_empty()) {
         if user_settings["language"].as_str() != Some(lang) {
             v.insert("language".to_string(), json!(lang));
@@ -1258,9 +1360,12 @@ fn settings_json(opts: &LaunchOpts, user_settings: &Value) -> Value {
 }
 
 fn fnv1a_64(data: &str) -> u64 {
+    fnv1a_bytes(data.as_bytes())
+}
+fn fnv1a_bytes(data: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in data.bytes() {
-        hash ^= byte as u64;
+    for byte in data {
+        hash ^= *byte as u64;
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
@@ -1293,8 +1398,13 @@ fn clean_old(dir: &Path, limit: u64) {
     }
 }
 
-fn claude_args(opts: &LaunchOpts, settings: Option<&Path>) -> Vec<String> {
+/// `mcp`: file del controllo del PC. Va per primo: --mcp-config prende tutti i valori fino all'opzione dopo, e in fondo si mangerebbe il messaggio iniziale.
+fn claude_args(opts: &LaunchOpts, settings: Option<&Path>, mcp: Option<&Path>) -> Vec<String> {
     let mut a = Vec::new();
+    if let Some(p) = mcp {
+        a.push("--mcp-config".to_string());
+        a.push(p.to_string_lossy().to_string());
+    }
     if !opts.model.is_empty() {
         a.push("--model".to_string());
         a.push(opts.model.clone());
@@ -1407,9 +1517,10 @@ fn wt_line(claude_profile: bool, tab: &Tab, dir: &str, claude: &str, shell: Opti
     l
 }
 
-/// { wt: aperta in Windows Terminal o nella console, bar: perché la barra non parte }.
+/// { wt: aperta in Windows Terminal o nella console, bar: perché la barra non parte, screen: perché manca il controllo del PC }.
 #[tauri::command(async)]
 fn launch(opts: LaunchOpts) -> Result<Value, String> {
+    let mut opts = opts;
     if !Path::new(&opts.path).is_dir() {
         return Err(format!("La cartella non c'è (disco scollegato o cartella spostata): {}", opts.path));
     }
@@ -1423,7 +1534,25 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     let cfg_dir = acct_dir.clone().unwrap_or_else(default_claude_dir);
     let user_settings = with_project_settings(read_json(&cfg_dir.join("settings.json")), Path::new(&opts.path));
     let settings = session_settings(&cfg_dir, Path::new(&opts.path));
-    let managed = read_json(&managed_settings()).unwrap_or(Value::Null);
+    let managed = managed();
+    // come la barra: se il controllo del PC non parte la sessione si apre senza, e l'interfaccia lo dice
+    let (mut mcp, mut no_screen) = (None, None);
+    if opts.screen {
+        match schermo_blocked(&settings, &managed, managed_mcp()).map_or_else(schermo_ready, |w| Err(w.to_string())).and_then(|exe| settings_file(&schermo_config(&exe))) {
+            Ok(f) => {
+                mcp = Some(f);
+                // si passa lo stesso: da /mcp si può riaccendere solo un server che c'è
+                let state = if cfg_dir == home().join(".claude") { home().join(".claude.json") } else { cfg_dir.join(".claude.json") };
+                if read_json(&state).is_some_and(|s| schermo_disabled(&s, &opts.path)) {
+                    no_screen = Some("l'hai spento da /mcp in questo progetto, riaccendilo da lì".into());
+                }
+            }
+            Err(e) => {
+                opts.screen = false;
+                no_screen = Some(e);
+            }
+        }
+    }
     let plugin = if fla_on() && !opts.off.hooks { fla_plugin(&settings, &cli().version, &managed) } else { None };
     let fla_ultra = opts.ultracode && (plugin.is_some() || fla_wired(&settings).0);
     let v = if fla_ultra { fla_ultra_settings(&opts, &user_settings) } else { settings_json(&opts, &user_settings) };
@@ -1442,7 +1571,7 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     }
     // --settings solo se serve qualcosa
     let settings_path = if v.as_object().is_some_and(|o| !o.is_empty()) { Some(settings_file(&v)?) } else { None };
-    let mut args = claude_args(&opts, settings_path.as_deref());
+    let mut args = claude_args(&opts, settings_path.as_deref(), mcp.as_deref());
     if let Some(d) = &plugin {
         args.extend(["--plugin-dir".to_string(), d.to_string_lossy().to_string()]);
     }
@@ -1487,13 +1616,13 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
         c.raw_arg(wt_line(wt_claude_profile(), &tab, &dir, &s, shell.as_deref()));
     }
     if c.spawn().is_ok() {
-        return Ok(json!({ "wt": true, "bar": no_bar }));
+        return Ok(json!({ "wt": true, "bar": no_bar, "screen": no_screen }));
     }
 
     let mut c = Command::new("powershell.exe");
     #[cfg(windows)]
     c.raw_arg(&s).creation_flags(NEW_CONSOLE);
-    c.spawn().map(|_| json!({ "wt": false, "bar": no_bar })).map_err(|e| e.to_string())
+    c.spawn().map(|_| json!({ "wt": false, "bar": no_bar, "screen": no_screen })).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2587,14 +2716,22 @@ mod win {
     pub fn saved_path() -> (String, String) {
         (reg_env(true, "Path").unwrap_or_default(), reg_env(false, "Path").unwrap_or_default())
     }
+    /// Regole di Claude Code messe dall'amministratore nel registro, in JSON.
+    pub fn claude_policy(user: bool) -> Option<String> {
+        // 1 MB: il massimo di un valore del registro
+        reg_text(user, "SOFTWARE\\Policies\\ClaudeCode", "Settings", 1 << 19)
+    }
     fn reg_env(user: bool, name: &str) -> Option<String> {
+        // 32767 caratteri: il massimo per una variabile d'ambiente
+        reg_text(user, if user { "Environment" } else { "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment" }, name, 32768)
+    }
+    fn reg_text(user: bool, key: &str, name: &str, max: usize) -> Option<String> {
         const TEXT: u32 = 2; // RRF_RT_REG_SZ: solo testo, con le %VARIABILI% già espanse
         const USER: i32 = 0x8000_0001u32 as i32;
         const MACHINE: i32 = 0x8000_0002u32 as i32;
         let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let (root, key) = if user { (USER, "Environment") } else { (MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment") };
-        // 32767 caratteri: il massimo per una variabile d'ambiente
-        let (key, name, mut b) = (w(key), w(name), vec![0u16; 32768]);
+        let root = if user { USER } else { MACHINE };
+        let (key, name, mut b) = (w(key), w(name), vec![0u16; max]);
         let mut size = (b.len() * 2) as u32;
         // SAFETY: stringhe terminate da zero; Windows scrive al massimo `size` byte, quanti ne ha il buffer.
         let r = unsafe { RegGetValueW(root as isize as Handle, key.as_ptr(), name.as_ptr(), TEXT, std::ptr::null_mut(), b.as_mut_ptr().cast(), &mut size) };
@@ -2969,6 +3106,8 @@ struct ModeFacts<'a> {
     settings: &'a [Value],
     /// Solo le gestite: valgono più di --settings, quindi più di ciò che chiede il launcher.
     managed: &'a Value,
+    /// C'è managed-mcp.json: Claude Code rifiuta --mcp-config.
+    managed_mcp: bool,
     /// .claude.json: piano e crediti di utilizzo.
     state: &'a Value,
     opus_fast: Option<bool>,
@@ -3062,6 +3201,10 @@ fn hidden_modes(f: &ModeFacts) -> Vec<Value> {
         out.push(("ultracode", "on", "I workflow sono spenti nelle impostazioni di Claude Code".into()));
     }
 
+    if let Some(w) = schermo_blocked(f.settings, f.managed, f.managed_mcp) {
+        out.push(("screen", "on", w.into()));
+    }
+
     // solo i modelli: sforzo e permessi possono cambiarli un progetto o l'utente prima del primo messaggio.
     // Chiesto due volte di fila senza ottenerlo: torna con un'altra versione di Claude Code, o dopo una settimana
     for (key, v) in f.faults.as_object().into_iter().flatten() {
@@ -3110,7 +3253,7 @@ fn modes(app: tauri::AppHandle, path: Option<String>) -> Vec<Value> {
         let pc = Path::new(&p).join(".claude");
         files.extend([pc.join("settings.json"), pc.join("settings.local.json")]);
     }
-    let managed = read_json(&managed_settings()).unwrap_or(Value::Null);
+    let managed = managed();
     let settings: Vec<Value> = files.iter().filter_map(|f| read_json(f)).chain([managed.clone()]).collect();
     let doc = |k: &str| read_text_file(&docs_dir().join(format!("{k}.md"))).unwrap_or_default();
     let snap = snapshot_now();
@@ -3122,6 +3265,7 @@ fn modes(app: tauri::AppHandle, path: Option<String>) -> Vec<Value> {
         cli: &cli,
         settings: &settings,
         managed: &managed,
+        managed_mcp: managed_mcp(),
         state: &read_json(&claude_json()).unwrap_or(Value::Null),
         opus_fast: if pinned { None } else { opus_has_fast(&doc(MODE_DOCS[0]), &doc(MODE_DOCS[1]), &cli.version) },
         env_key: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())),
@@ -3232,6 +3376,7 @@ pub fn run() {
     // lo chiama il disinstallatore, prima di togliere i file: nelle impostazioni di Claude Code torna la barra di prima
     if std::env::args().nth(1).as_deref() == Some("--togli-barra") {
         let _ = barra::take_all();
+        schermo_end(&bin_dir());
         return;
     }
     drop_session_env();
@@ -3418,7 +3563,7 @@ mod tests {
         assert_eq!(settings_json(&opts, &json!({})), json!({"ultracode": true, "enableWorkflows": true}));
         assert_eq!(settings_json(&opts, &json!({"enableWorkflows": false})), json!({"ultracode": true, "enableWorkflows": true}));
         assert_eq!(settings_json(&opts, &json!({"enableWorkflows": true})), json!({"ultracode": true}));
-        assert_eq!(claude_args(&opts, None), vec!["--effort", "medium"]);
+        assert_eq!(claude_args(&opts, None, None), vec!["--effort", "medium"]);
         let opts = LaunchOpts::default();
         assert_eq!(settings_json(&opts, &json!({"ultracode": true})), json!({"ultracode": false}));
         assert_eq!(settings_json(&opts, &json!({"ultracode": false})), json!({}));
@@ -3475,24 +3620,24 @@ mod tests {
     #[test]
     fn test_claude_args() {
         let opts = LaunchOpts { session: Some("abc".into()), perm: "default".into(), ..Default::default() };
-        let a = claude_args(&opts, None);
+        let a = claude_args(&opts, None, None);
         assert_eq!(a, vec!["--permission-mode", "default", "--resume", "abc"]);
-        assert!(claude_args(&LaunchOpts::default(), None).is_empty());
+        assert!(claude_args(&LaunchOpts::default(), None, None).is_empty());
     
         let opts = LaunchOpts { session: Some("abc".into()), perm: "plan".into(), ..Default::default() };
-        let a = claude_args(&opts, None);
+        let a = claude_args(&opts, None, None);
         assert_eq!(a, vec!["--permission-mode", "plan", "--resume", "abc"]);
     
         // id scelto dal launcher: solo per una sessione nuova o una copia, mai riprendendo l'originale
         let id = "1a2b3c4d-0000-4000-8000-000000000000";
         let new = LaunchOpts { new_id: Some(id.into()), ..Default::default() };
-        assert_eq!(claude_args(&new, None), vec!["--session-id", id]);
+        assert_eq!(claude_args(&new, None, None), vec!["--session-id", id]);
         let fork = LaunchOpts { session: Some("abc".into()), fork: true, ..new.clone() };
-        assert_eq!(claude_args(&fork, None), vec!["--resume", "abc", "--fork-session", "--session-id", id]);
-        assert_eq!(claude_args(&LaunchOpts { fork: false, ..fork }, None), vec!["--resume", "abc"]);
-        assert!(claude_args(&LaunchOpts { new_id: Some("x --flag".into()), ..Default::default() }, None).is_empty());
+        assert_eq!(claude_args(&fork, None, None), vec!["--resume", "abc", "--fork-session", "--session-id", id]);
+        assert_eq!(claude_args(&LaunchOpts { fork: false, ..fork }, None, None), vec!["--resume", "abc"]);
+        assert!(claude_args(&LaunchOpts { new_id: Some("x --flag".into()), ..Default::default() }, None, None).is_empty());
 
-        let a = claude_args(&opts, Some(Path::new("/tmp/s.json")));
+        let a = claude_args(&opts, Some(Path::new("/tmp/s.json")), None);
         assert_eq!(a, vec!["--permission-mode", "plan", "--resume", "abc", "--settings", "/tmp/s.json"]);
     }
     
@@ -3837,7 +3982,7 @@ mod tests {
     fn modes_hide_and_come_back() {
         let cli = Cli { version: "2.1.354".into(), perms: ["acceptEdits", "auto", "bypassPermissions", "manual", "plan"].map(String::from).to_vec(), efforts: EFFORTS.map(String::from).to_vec() };
         let run = |cli: &Cli, settings: &[Value], state: Value, opus_fast: Option<bool>, faults: Value| -> Vec<String> {
-            hidden_modes(&ModeFacts { cli, settings, managed: &Value::Null, state: &state, opus_fast, env_key: false, faults: &faults, now: 1_000_000 }).iter().map(|m| format!("{}:{}", m["kind"].as_str().unwrap(), m["value"].as_str().unwrap())).collect()
+            hidden_modes(&ModeFacts { cli, settings, managed: &Value::Null, managed_mcp: false, state: &state, opus_fast, env_key: false, faults: &faults, now: 1_000_000 }).iter().map(|m| format!("{}:{}", m["kind"].as_str().unwrap(), m["value"].as_str().unwrap())).collect()
         };
         let acc = |kind: &str, extra: bool| json!({ "penguinModeOrgEnabled": extra, "oauthAccount": { "organizationType": kind, "hasExtraUsageEnabled": extra } });
         // Pro senza crediti; con i crediti torna Fable, Fast solo se l'Opus in uso ce l'ha
@@ -3848,7 +3993,7 @@ mod tests {
         assert!(run(&cli, &[json!({ "enableWorkflows": false })], acc("claude_pro", true), None, Value::Null).is_empty());
         assert_eq!(run(&cli, &[json!({ "env": { "CLAUDE_CODE_DISABLE_WORKFLOWS": "1" } })], Value::Null, None, Value::Null), ["ultracode:on"]);
         let no = json!({ "enableWorkflows": false });
-        let company = ModeFacts { cli: &cli, settings: &[], managed: &no, state: &Value::Null, opus_fast: None, env_key: false, faults: &Value::Null, now: 0 };
+        let company = ModeFacts { cli: &cli, settings: &[], managed: &no, managed_mcp: false, state: &Value::Null, opus_fast: None, env_key: false, faults: &Value::Null, now: 0 };
         assert_eq!(hidden_modes(&company).len(), 1);
         // elenco dell'azienda: l'utente non lo allarga; una famiglia bloccata sparisce, una sola versione no
         let rules = json!({ "availableModels": ["sonnet", "haiku", "fable"], "deniedModels": ["haiku", "claude-sonnet-5-5"] });
@@ -3870,7 +4015,7 @@ mod tests {
         // difetto visto due volte: nascosto finché non cambia versione o passa una settimana
         let fault = |n: u32, version: &str, at: u64| json!({ "model:haiku": { "n": n, "version": version, "at": at }, "perm:auto": { "n": n, "version": version, "at": at } });
         assert_eq!(run(&cli, &[], Value::Null, None, fault(2, "2.1.354", 999_000)), ["model:haiku"]);
-        let key = ModeFacts { cli: &cli, settings: &[], managed: &Value::Null, state: &acc("claude_pro", false), opus_fast: None, env_key: true, faults: &Value::Null, now: 0 };
+        let key = ModeFacts { cli: &cli, settings: &[], managed: &Value::Null, managed_mcp: false, state: &acc("claude_pro", false), opus_fast: None, env_key: true, faults: &Value::Null, now: 0 };
         assert!(hidden_modes(&key).is_empty());
         for f in [fault(1, "2.1.354", 999_000), fault(2, "2.1.353", 999_000), fault(5, "2.1.354", 1000)] {
             assert!(run(&cli, &[], Value::Null, None, f).is_empty());
@@ -4088,5 +4233,84 @@ mod tests {
         assert_eq!(fs::read_dir(f.parent().unwrap()).unwrap().count(), 1);
         assert!(STATO.starts_with(b"MZ"));
         assert!(FLA.iter().all(|(n, b)| !b.is_empty() && !n.contains("jobs")));
+    }
+
+    #[test]
+    fn controllo_del_pc() {
+        let opts = LaunchOpts { model: "opus".into(), screen: true, prompt: Some("ciao".into()), ..Default::default() };
+        assert_eq!(settings_json(&opts, &json!({})), json!({ "permissions": { "allow": ["mcp__schermo"] } }));
+        assert_eq!(settings_json(&LaunchOpts::default(), &json!({})), json!({}));
+        // prende tutti i valori fino all'opzione dopo: non può essere l'ultima
+        let a = claude_args(&opts, Some(Path::new("s.json")), Some(Path::new("m.json")));
+        assert_eq!(a, ["--mcp-config", "m.json", "--model", "opus", "--settings", "s.json"]);
+        let v = schermo_config(Path::new("C:\\x y\\claude-schermo-1.exe"));
+        assert_eq!(v["mcpServers"]["schermo"]["command"], "C:\\x y\\claude-schermo-1.exe");
+        assert!(SCHERMO.starts_with(b"MZ"));
+
+        let no = |s: &[Value], m: Value, f: bool| schermo_blocked(s, &m, f).is_some();
+        assert!(!no(&[], Value::Null, false));
+        assert!(no(&[], Value::Null, true));
+        assert!(no(&[], json!({ "disableSideloadFlags": true }), false));
+        assert!(no(&[json!({ "deniedMcpServers": [{ "serverName": "schermo" }] })], Value::Null, false));
+        assert!(!no(&[json!({ "deniedMcpServers": [{ "serverName": "altro" }] })], Value::Null, false));
+        let mine = json!({ "allowedMcpServers": [{ "serverName": "schermo" }] });
+        let theirs = json!({ "allowedMcpServers": [{ "serverName": "altro" }] });
+        assert!(no(&[], theirs.clone(), false));
+        assert!(!no(&[mine.clone()], theirs.clone(), false));
+        assert!(no(&[mine.clone()], json!({ "allowedMcpServers": [], "allowManagedMcpServersOnly": true }), false));
+        assert!(no(&[mine], json!({ "allowedMcpServers": [{ "serverCommand": ["npx"] }] }), false));
+    }
+
+    #[test]
+    fn schermo_spento_da_mcp() {
+        let s = json!({ "projects": { "C:/x/Uno": { "disabledMcpServers": ["altro", "schermo"] }, "C:/x/Due": { "disabledMcpServers": ["altro"] }, "C:/x/Tre": {} } });
+        assert!(schermo_disabled(&s, "c:\\x\\uno\\"));
+        assert!(!schermo_disabled(&s, "C:\\x\\Due") && !schermo_disabled(&s, "C:\\x\\Tre") && !schermo_disabled(&Value::Null, "C:\\x"));
+    }
+    #[test]
+    fn regole_dell_amministratore() {
+        let d = std::env::temp_dir().join(format!("regole-{}", std::process::id()));
+        fs::create_dir_all(d.join("managed-settings.d")).unwrap();
+        assert_eq!(managed_files(&d), Value::Null);
+        fs::write(d.join("managed-settings.json"), r#"{"a":1,"l":["x"],"env":{"K":"1"}}"#).unwrap();
+        for (f, t) in [("20.json", r#"{"a":3}"#), ("10.json", r#"{"a":2,"l":["x","y"],"env":{"J":"2"},"disableSideloadFlags":true}"#), (".no.json", r#"{"a":9}"#), ("no.txt", r#"{"a":9}"#)] {
+            fs::write(d.join("managed-settings.d").join(f), t).unwrap();
+        }
+        let files = managed_files(&d);
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(files, json!({ "a": 3, "l": ["x", "y"], "env": { "K": "1", "J": "2" }, "disableSideloadFlags": true }));
+        assert!(no_plugins(&files));
+        // vince la prima che dice qualcosa: una fonte con sole chiavi di servizio non conta
+        let (pc, user) = (json!({ "a": 1 }), json!({ "a": 2, "b": 2 }));
+        assert_eq!(policy(vec![pc.clone(), files.clone(), user.clone()]), pc);
+        assert_eq!(policy(vec![json!({ "wslInheritsWindowsSettings": true }), Value::Null, user.clone()]), user);
+        assert_eq!(policy(vec![Value::Null, json!({}), Value::Null]), Value::Null);
+        assert_eq!(policy(vec![json!({ "a": 1, "managedSourcesBehavior": "merge" }), Value::Null, user])["b"], 2);
+    }
+    #[test]
+    fn disinstallando_il_server_si_chiude() {
+        let d = std::env::temp_dir().join(format!("fine schermo-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let exe = d.join("claude-schermo-1.exe");
+        fs::write(&exe, SCHERMO).unwrap();
+        let mut c = hidden_cmd(&exe.to_string_lossy()).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        // di un'altra cartella: non si tocca
+        schermo_end(&d.join("altra"));
+        assert!(c.try_wait().unwrap().is_none() && exe.is_file());
+        schermo_end(&d);
+        assert!(!exe.exists(), "l'exe è rimasto");
+        assert!(c.wait().is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn schermo_vecchi_si_tolgono() {
+        let d = std::env::temp_dir().join(format!("schermo-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        for f in ["claude-schermo-1.exe", "claude-schermo-2.exe", "claude-stato.exe"] {
+            fs::write(d.join(f), "x").unwrap();
+        }
+        schermo_clean(&d, &d.join("claude-schermo-2.exe"));
+        assert!(!d.join("claude-schermo-1.exe").exists() && d.join("claude-schermo-2.exe").exists() && d.join("claude-stato.exe").exists());
+        fs::remove_dir_all(&d).unwrap();
     }
 }

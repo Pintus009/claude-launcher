@@ -1,13 +1,14 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Compila la barra di stato (stato/), che lib.rs include nell'exe. In una cartella sua: quella del launcher è occupata da questa compilazione.
-fn stato() {
-    for f in ["stato/src/main.rs", "stato/Cargo.toml", "stato/Cargo.lock"] {
+/// Compila un programma a parte (la barra in stato/, il controllo del PC in schermo/), che lib.rs include nell'exe. In una cartella sua:
+/// quella del launcher è occupata da questa compilazione.
+fn programma(dir: &str, exe: &str) {
+    for f in ["src", "build.rs", "app.manifest", "Cargo.toml", "Cargo.lock"].iter().map(|f| format!("{dir}/{f}")).filter(|f| std::path::Path::new(f).exists()) {
         println!("cargo:rerun-if-changed={f}");
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    let target = out.join("stato");
+    let target = out.join(dir);
     // senza vcruntime140.dll, che su un PC appena installato può mancare; il resto è di pacchetto.mjs
     let mut flags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
     if !flags.is_empty() {
@@ -15,13 +16,13 @@ fn stato() {
     }
     flags.push_str("-Ctarget-feature=+crt-static");
     let ok = Command::new(std::env::var_os("CARGO").unwrap())
-        .args(["build", "--release", "--locked", "--manifest-path", "stato/Cargo.toml", "--target-dir"])
+        .args(["build", "--release", "--locked", "--manifest-path", &format!("{dir}/Cargo.toml"), "--target-dir"])
         .arg(&target)
         .env("CARGO_ENCODED_RUSTFLAGS", flags)
         .status()
         .is_ok_and(|s| s.success());
-    assert!(ok, "claude-stato non compilato");
-    std::fs::copy(target.join("release").join("claude-stato.exe"), out.join("claude-stato.exe")).unwrap();
+    assert!(ok, "{exe} non compilato");
+    std::fs::copy(target.join("release").join(exe), out.join(exe)).unwrap();
 }
 
 /// Elenco dei file di configurazione/ (la configurazione personale, preparata da scripts/configurazione.mjs), che prepara.rs include nell'exe.
@@ -52,7 +53,8 @@ fn configurazione() {
 }
 
 fn main() {
-    stato();
+    programma("stato", "claude-stato.exe");
+    programma("schermo", "claude-schermo.exe");
     configurazione();
     tauri_build::build()
 }

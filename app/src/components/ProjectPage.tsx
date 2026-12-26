@@ -113,12 +113,13 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
     depart(btn ?? null);
     ring(stop);
     try {
-      const { wt, bar } = await api.launch({
+      const { wt, bar, screen } = await api.launch({
         path,
         session: o.session ?? null,
         model: c.model,
         effort: c.effort,
         ultracode: c.ultracode,
+        screen: c.screen,
         perm: c.perm,
         speed: c.model === 'opus' && c.speed === 'fast' ? 'fast' : 'standard',
         language: lang || null,
@@ -136,6 +137,7 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
       const where = wt ? 'in Windows Terminal' : ui.shell ? 'in PowerShell. Per il riquadro sotto serve Windows Terminal' : 'in PowerShell';
       toast(`${o.fork ? 'Copia aperta' : o.session ? 'Ripresa' : 'Avviata'} ${where}`);
       if (bar) toast(`Sessione senza barra di stato e limiti: ${bar}. Vedi Impostazioni`, 'error');
+      if (screen) toast(`Sessione senza controllo del PC: ${screen}`, 'error');
       if (wt) void updateUi((u) => ({ opened: withOpened(u.opened, id, at, KEEP_OPENED) })); // la console non ha un nome con cui ritrovarla
       await updateDb((d) => {
         const p = d.projects.find((x) => x.path === path);

@@ -31,6 +31,14 @@ const SECTIONS: { title: string; steps: string[] }[] = [
     'Ogni scelta viene ricordata per quel progetto.',
     'Una modalità che il tuo piano o la tua versione di Claude Code non offre non compare, e torna da sola quando è disponibile. L\'elenco con i motivi è in Impostazioni, alla voce Claude Code.',
   ] },
+  { title: 'Lasciare che Claude usi il PC', steps: [
+    'Accendi “Controllo PC” tra le opzioni di avvio e chiedi a Claude che cosa fare. È spento di suo e si ricorda per progetto. Non è il computer use di Anthropic, che su Windows c\'è solo nell\'app Claude: è uno strumento del launcher.',
+    'La prima volta che gli serve un\'app, Windows ti mostra una richiesta con il motivo. Il permesso vale solo per quella sessione, e viene chiesto anche con i permessi Bypass.',
+    'I browser si possono solo guardare. Nei terminali e negli editor di codice Claude può cliccare e scorrere, non scrivere. Non può mai usare questo launcher, i gestori di password e le app aperte come amministratore.',
+    'Negli screenshot le app che non hai consentito sono coperte di grigio. Le immagini vanno ad Anthropic come il resto della conversazione, e Claude Code ne tiene una copia sul PC insieme alla sessione.',
+    'Mentre lavora vedi in alto “Claude sta usando il PC”. Premi Esc in qualsiasi finestra per fermarlo: i permessi si azzerano. Se davanti c\'è un programma aperto come amministratore, Claude si ferma da solo.',
+    'Gli screenshot consumano molta quota. Se basta un file o un comando, Claude fa prima senza.',
+  ] },
   { title: 'Cercare nelle sessioni vecchie', steps: [
     'Scrivi nel filtro della scheda Sessioni e l\'elenco si restringe subito per titolo e primo messaggio.',
     'Premi Invio, o “Cerca nei tuoi messaggi”, per cercare in ciò che hai scritto a Claude. Le sue risposte non contano. Ogni risultato mostra un estratto.',

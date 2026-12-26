@@ -21,8 +21,8 @@ for (const [path, p] of Object.entries(lock)) {
   add(j.name, j.version, typeof j.license === 'string' ? j.license : j.license?.type, (j.repository?.url ?? j.repository ?? j.homepage ?? '').toString().replace(/^git\+/, ''), join(app, path));
 }
 
-// Rust: dipendenze normali per Windows, del launcher e della barra di stato
-for (const manifest of ['src-tauri/Cargo.toml', 'src-tauri/stato/Cargo.toml']) {
+// Rust: dipendenze normali per Windows, del launcher, della barra di stato e del controllo del PC
+for (const manifest of ['src-tauri/Cargo.toml', 'src-tauri/stato/Cargo.toml', 'src-tauri/schermo/Cargo.toml']) {
   const r = spawnSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', TARGET, '--manifest-path', join(app, manifest)], { encoding: 'utf8', maxBuffer: 1 << 28 });
   if (r.status) throw new Error(r.stderr || 'cargo metadata non riuscito');
   const m = JSON.parse(r.stdout), pkg = new Map(m.packages.map((p) => [p.id, p])), node = new Map(m.resolve.nodes.map((n) => [n.id, n]));

@@ -21,7 +21,7 @@ export async function browser() {
   s.onmessage = (m) => { const o = JSON.parse(m.data); if (o.id) { const w = wait.get(o.id); wait.delete(o.id); o.error ? w[1](new Error(o.error.message)) : w[0](o.result); } else ev.forEach((f) => f(o)); };
   const send = (method, params = {}, sessionId) => new Promise((ok, ko) => { const id = ++n; wait.set(id, [ok, ko]); s.send(JSON.stringify({ id, method, params, sessionId })); });
   return {
-    async page({ url = 'http://localhost:1420/', v = {}, w = 1360, h = 840, scale = 1, dark = true, reduced = !process.env.MOTO, forced = false, ready = '!!window.__ready', font = '', settle = reduced ? 250 : 1900 } = {}) {
+    async page({ url = `http://localhost:${process.env.PORTA ?? 1420}/`, v = {}, w = 1360, h = 840, scale = 1, dark = true, reduced = !process.env.MOTO, forced = false, ready = '!!window.__ready', font = '', settle = reduced ? 250 : 1900 } = {}) {
       const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
       const c = (m, q) => send(m, q, sessionId);

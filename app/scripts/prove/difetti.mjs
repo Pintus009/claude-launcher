@@ -130,6 +130,11 @@ const T = {
   'due avvii insieme': async () => { const p = await b.page({ v: { live: false } }); await p.js(`(()=>{const i=window.__TAURI_INTERNALS__,f=i.invoke;i.invoke=async(c,a)=>{if(c==='launch')await new Promise(r=>setTimeout(r,600));return f(c,a)}})()`);
     await p.click('.go-new', { wait: 50 }); await p.click('.proj:nth-child(3) .proj-btn', { wait: 200 }); await p.click('.go-new', { wait: 1200 }); const l = await p.js('window.__launches'), s = (await calls(p, 'save_prefs')).at(-1);
     ok('ricordati tutti e due', l?.length === 2 && l.every((x) => JSON.stringify(s).includes(x.newId)), [l?.length, s]); return p; },
+  'controllo del PC': async () => { const p = await b.page({ v: { noscreen: true } }); const sw = `[...document.querySelectorAll('.opts .switch input')].find(e=>e.labels[0]?.textContent.includes('Controllo PC')||e.getAttribute('aria-label')==='Controllo PC')`;
+    ok('spento di suo', await p.js(`${sw}.checked`) === false); await p.click('.go-new', { wait: 1000 }); ok('avvio senza', (await p.js('window.__launches')).at(-1).screen === false);
+    await p.js(`${sw}.click()`); await sleep(200); await p.click('.go-new', { wait: 400 }); ok('avvio con', (await p.js('window.__launches')).at(-1).screen === true); ok('dice se non parte', String(await toast(p)).includes('Sessione senza controllo del PC'), await toast(p));
+    ok('salvato nel progetto', await p.js(`window.__db.projects.find(x=>x.name==='ricettario').launch.screen`) === true); ok('non negli altri', await p.js(`window.__db.projects.filter(x=>x.launch?.screen).length`) === 1);
+    const q = await b.page({ v: { modes: [{ kind: 'screen', value: 'on', why: 'x' }], launch: { screen: true } } }); ok('nascosto se non si può', !/Controllo PC/.test(await q.js(`document.querySelector('.opts').innerText`))); await q.click('.go-new', { wait: 400 }); ok('e non parte', (await q.js('window.__launches')).at(-1).screen === false); await q.close(); return p; },
   'maniglia': async () => { const p = await b.page(); ok('24 px', await p.js(`document.querySelector('.side-grip').getBoundingClientRect().width`) >= 24); return p; },
 };
 const todo = Object.entries(T).filter(([t]) => t.includes(process.argv[2] ?? ''));

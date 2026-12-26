@@ -64,6 +64,7 @@ export function cfgOf(p: Project | null, s: Settings): LaunchCfg {
     model, speed,
     effort: pick(l.effort ?? s.effort, EFFORTS, 'medium'),
     ultracode: l.ultracode === true,
+    screen: l.screen === true,
     perm: pick(l.perm ?? s.perm, PERMS, 'default'),
     off: {
       claudemd: strs(o.claudemd), memory: o.memory === true, hooks: o.hooks === true,
@@ -92,10 +93,11 @@ export function usable(c: LaunchCfg, hidden: HiddenMode[]): LaunchCfg {
     perm: near(PERMS, 'perm', c.perm, ['default', 'plan']), // mai verso un permesso più largo
     speed: model === 'opus' ? near(SPEEDS, 'speed', c.speed, ['standard']) : 'standard',
     ultracode: c.ultracode && !hidden.some((h) => h.kind === 'ultracode'),
+    screen: c.screen && !hidden.some((h) => h.kind === 'screen'),
   };
 }
 const GROUP: Record<HiddenMode['kind'], [string, Opt[]]> = {
-  model: ['Modello', MODELS], effort: ['Sforzo', EFFORTS], perm: ['Permessi', PERMS], speed: ['Velocità', SPEEDS], ultracode: ['Ultracode', []],
+  model: ['Modello', MODELS], effort: ['Sforzo', EFFORTS], perm: ['Permessi', PERMS], speed: ['Velocità', SPEEDS], ultracode: ['Ultracode', []], screen: ['Controllo PC', []],
 };
 /** "Modello Fable", "Ultracode". */
 export const modeName = (h: HiddenMode) => { const [g, l] = GROUP[h.kind]; const o = l.find((x) => x.value === h.value); return o ? `${g} ${o.label}` : g; };

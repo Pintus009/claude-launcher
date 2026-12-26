@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 /** Cosa togliere da una sessione avviata dal launcher (passato a Claude Code con --settings). */
 export type Off = { claudemd: string[]; memory: boolean; hooks: boolean; plugins: string[]; skills: string[]; mcp: string[] };
 /** Impostazioni di avvio ricordate per progetto (projects[i].launch). */
-export type LaunchCfg = { model: string; effort: string; ultracode: boolean; perm: string; speed: string; off: Off };
+export type LaunchCfg = { model: string; effort: string; ultracode: boolean; /** Controllo del PC. */ screen: boolean; perm: string; speed: string; off: Off };
 
 export type Project = {
   name: string; path: string; pinned: boolean; launches: number; lastUsed: string | null;
@@ -86,10 +86,10 @@ export type ClaudeInfo = { exe: string | null; version: string | null; npm?: boo
 export type WikiDocs = { docs: Record<string, { text: string; mtime: number }>; errors: string[] };
 
 /** Modalità che adesso non si può usare (hidden_modes in lib.rs), con il motivo. */
-export type HiddenMode = { kind: 'model' | 'effort' | 'perm' | 'speed' | 'ultracode'; value: string; why: string };
+export type HiddenMode = { kind: 'model' | 'effort' | 'perm' | 'speed' | 'ultracode' | 'screen'; value: string; why: string };
 
 export type LaunchOpts = {
-  path: string; session: string | null; model: string; effort: string; ultracode: boolean; perm: string; speed: 'standard' | 'fast';
+  path: string; session: string | null; model: string; effort: string; ultracode: boolean; screen: boolean; perm: string; speed: 'standard' | 'fast';
   language: string | null; off: Off; account: string | null; prompt: string | null; shell: string;
   /** Nome e colore della scheda di Windows Terminal. */
   title: string; color: string;
@@ -141,7 +141,7 @@ export const api = {
   startupInfo: (path: string) => invoke<StartupInfo>('startup_info', { path }),
   skills: (path: string) => invoke<Skill[]>('skills', { path }),
   /** wt: si è aperta in Windows Terminal (altrimenti in una finestra di PowerShell); bar: perché la barra di stato non parte. */
-  launch: (opts: LaunchOpts) => invoke<{ wt: boolean; bar: string | null }>('launch', { opts }),
+  launch: (opts: LaunchOpts) => invoke<{ wt: boolean; bar: string | null; screen: string | null }>('launch', { opts }),
   openCode: (path: string) => invoke<void>('open_code', { path }),
   openDir: (path: string) => invoke<void>('open_dir', { path }),
   setAccount: (dir: string | null) => invoke<void>('set_account', { dir }),
