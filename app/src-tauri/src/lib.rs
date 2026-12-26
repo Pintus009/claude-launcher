@@ -958,6 +958,27 @@ fn with_indicator(mut v: Value, exe: &Path) -> Value {
     }
     v
 }
+/// Oltre questi token Claude Code riassume la conversazione. Di suo, con i modelli da 1M, la lascia crescere molto di più e ogni
+/// messaggio la rilegge tutta: è la voce che consuma di più. Chi ha già scelto una soglia tiene la sua.
+const COMPACT_AT: &str = "300000";
+fn with_compact(mut v: Value, settings: &[Value], sys: &dyn Fn(&str) -> Option<String>) -> Value {
+    let keys = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"];
+    let chosen = settings.iter().any(|s| !s["autoCompactWindow"].is_null() || keys.iter().any(|k| !s["env"][k].is_null()));
+    if !chosen && sys(keys[1]).is_none() {
+        // launch toglie le variabili CLAUDE_CODE_*: quella messa in Windows va ripetuta qui
+        v["env"][keys[0]] = json!(sys(keys[0]).unwrap_or_else(|| COMPACT_AT.to_string()));
+    }
+    v
+}
+/// Ultracode con fla: gli agenti sono i modelli gratuiti di `fla flow`, non i workflow di Claude, che consumano quota.
+/// Passa dalla riga di comando di PowerShell e di wt: niente virgolette, punti e virgola, dollari o apici inversi.
+const FLA_ULTRA: &str = "Ultracode con fla: dividi ogni lavoro importante in più agenti e lanciali con il comando fla flow (skill delega), mai con agenti o workflow di Claude. A Claude restano interfacce, architettura critica, sicurezza e controllo finale dei risultati. Se fla fallisce, continua Claude da solo.";
+/// Le opzioni da dare a Claude Code: con fla ultracode resta spento e i workflow non si caricano nemmeno.
+fn fla_ultra_settings(opts: &LaunchOpts, user_settings: &Value) -> Value {
+    let mut v = settings_json(&LaunchOpts { ultracode: false, ..opts.clone() }, user_settings);
+    v["enableWorkflows"] = json!(false);
+    v
+}
 /// "2.1.354" è almeno `min`?
 fn at_least(version: &str, min: [u32; 3]) -> bool {
     let n: Vec<u32> = version.split('.').map_while(|x| x.parse().ok()).collect();
@@ -1376,7 +1397,11 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     let cfg_dir = acct_dir.clone().unwrap_or_else(default_claude_dir);
     let user_settings = with_project_settings(read_json(&cfg_dir.join("settings.json")), Path::new(&opts.path));
     let settings = session_settings(&cfg_dir, Path::new(&opts.path));
-    let mut v = settings_json(&opts, &user_settings);
+    let managed = read_json(&managed_settings()).unwrap_or(Value::Null);
+    let plugin = if fla_on() && !opts.off.hooks { fla_plugin(&settings, &cli().version, &managed) } else { None };
+    let fla_ultra = opts.ultracode && (plugin.is_some() || fla_wired(&settings).0);
+    let v = if fla_ultra { fla_ultra_settings(&opts, &user_settings) } else { settings_json(&opts, &user_settings) };
+    let mut v = with_compact(v, &[settings.as_slice(), &[managed.clone()]].concat(), &|k| std::env::var(k).ok());
     // se la barra non parte la sessione si apre lo stesso, senza, e l'interfaccia lo dice
     let mut no_bar = None;
     let bar = barra::on();
@@ -1392,10 +1417,11 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     // --settings solo se serve qualcosa
     let settings_path = if v.as_object().is_some_and(|o| !o.is_empty()) { Some(settings_file(&v)?) } else { None };
     let mut args = claude_args(&opts, settings_path.as_deref());
-    if fla_on() && !opts.off.hooks {
-        if let Some(d) = fla_plugin(&settings, &cli().version, &read_json(&managed_settings()).unwrap_or(Value::Null)) {
-            args.extend(["--plugin-dir".to_string(), d.to_string_lossy().to_string()]);
-        }
+    if let Some(d) = &plugin {
+        args.extend(["--plugin-dir".to_string(), d.to_string_lossy().to_string()]);
+    }
+    if fla_ultra {
+        args.extend(["--append-system-prompt".to_string(), FLA_ULTRA.to_string()]);
     }
 
     let dir = dir_arg(&opts.path);
@@ -1411,7 +1437,7 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
         s.push_str(&format!(" -Exe \"{}\"", exe.display()));
     }
     // solo per l'indicatore: a Claude Code lo dice --settings. Con i workflow bloccati non parte, e la barra non deve dirlo acceso
-    if opts.ultracode && !workflows_blocked(&settings, &read_json(&managed_settings()).unwrap_or(Value::Null)) {
+    if fla_ultra || opts.ultracode && !workflows_blocked(&settings, &managed) {
         s.push_str(" -Ultracode");
     }
     for a in args {
@@ -3396,6 +3422,28 @@ mod tests {
         }));
     }
     
+    #[test]
+    fn soglia_di_compattazione() {
+        let no = |_: &str| None;
+        assert_eq!(with_compact(json!({"env": {"A": "1"}}), &[], &no), json!({"env": {"A": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}}));
+        assert_eq!(with_compact(json!({}), &[json!({"env": {"B": "1"}})], &no)["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "300000");
+        // una soglia già scelta resta quella
+        for s in [json!({"autoCompactWindow": 200000}), json!({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200k"}}), json!({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "65"}})] {
+            assert_eq!(with_compact(json!({}), &[json!({}), s], &no), json!({}));
+        }
+        let sys = |name: &'static str| move |k: &str| (k == name).then(|| "150000".to_string());
+        assert_eq!(with_compact(json!({}), &[], &sys("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")), json!({}));
+        assert_eq!(with_compact(json!({}), &[], &sys("CLAUDE_CODE_AUTO_COMPACT_WINDOW"))["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "150000");
+    }
+
+    #[test]
+    fn ultracode_con_fla() {
+        let opts = LaunchOpts { ultracode: true, speed: "fast".into(), ..Default::default() };
+        assert_eq!(fla_ultra_settings(&opts, &json!({})), json!({"fastMode": true, "enableWorkflows": false}));
+        assert_eq!(fla_ultra_settings(&opts, &json!({"ultracode": true}))["ultracode"], false);
+        assert!(!FLA_ULTRA.contains(['"', ';', '$', '`', '\n']));
+    }
+
     #[test]
     fn test_claude_args() {
         let opts = LaunchOpts { session: Some("abc".into()), perm: "default".into(), ..Default::default() };

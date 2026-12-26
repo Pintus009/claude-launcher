@@ -9,7 +9,7 @@ import type { SessionDo } from '../lib/actions';
 import { useApp } from '../ctx';
 import { Btn, IconBtn, Roll, Segments, Select, Stops, Switch } from './ui';
 
-const ULTRA_HINT = 'Più agenti insieme sui lavori importanti. Consuma molta più quota.';
+const ULTRA_HINT = 'Più agenti insieme sui lavori importanti. Con fla usa i modelli gratuiti, senza fla consuma molta più quota.';
 const ACCOUNT_HINT = 'Ogni account ha il suo accesso, le sue sessioni e le sue impostazioni.';
 
 type Props = {
