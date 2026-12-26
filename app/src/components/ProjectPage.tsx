@@ -3,7 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, type LaunchCfg, type Project, type ProjectInfo, type SessionRow, type Skill, type StartupInfo } from '../lib/api';
 import { cfgOf, usable } from '../lib/options';
 import { fmtTok, localIso, since } from '../lib/format';
-import { liveText, windowName, windowOf } from '../lib/live';
+import { useInstall } from '../lib/install';
+import { liveText, windowName, windowOf, withOpened } from '../lib/live';
 import { lineOf } from '../lib/lines';
 import { depart, jolt, ring } from '../lib/motion';
 import type { SessionDo } from '../lib/actions';
@@ -24,7 +25,7 @@ const OPENING = 10000;
 type RunOpts = { session?: string | null; prompt?: string | null; fork?: boolean };
 
 export function ProjectPage({ project, onLaunched }: { project: Project; onLaunched: () => void }) {
-  const { db, ui, account, claude, live, hidden, rev, updateDb, updateUi, toast, setClaude } = useApp();
+  const { db, ui, account, claude, live, hidden, rev, updateDb, updateUi, toast } = useApp();
   const path = project.path;
   const cfg = useMemo(() => usable(cfgOf(project, db.settings), hidden), [project, db.settings, hidden]);
   const warn = warnOf(ui);
@@ -36,7 +37,7 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [longAsk, setLongAsk] = useState<{ s: SessionRow; fork: boolean } | null>(null);
   const [openAsk, setOpenAsk] = useState<SessionRow | null>(null);
-  const [installing, setInstalling] = useState(false);
+  const { installing, install } = useInstall();
   const [tab, setTab] = useState('sessions');
 
   // due colonne solo se c'è posto
@@ -135,8 +136,7 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
       const where = wt ? 'in Windows Terminal' : ui.shell ? 'in PowerShell. Per il riquadro sotto serve Windows Terminal' : 'in PowerShell';
       toast(`${o.fork ? 'Copia aperta' : o.session ? 'Ripresa' : 'Avviata'} ${where}`);
       if (bar) toast(`Sessione senza barra di stato e limiti: ${bar}. Vedi Impostazioni`, 'error');
-      const opened = Object.entries({ ...(ui.opened ?? {}), [id]: at }).sort((a, b) => b[1] - a[1]).slice(0, KEEP_OPENED);
-      if (wt) updateUi({ opened: Object.fromEntries(opened) }); // la console non ha un nome con cui ritrovarla
+      if (wt) void updateUi((u) => ({ opened: withOpened(u.opened, id, at, KEEP_OPENED) })); // la console non ha un nome con cui ritrovarla
       await updateDb((d) => {
         const p = d.projects.find((x) => x.path === path);
         if (p) {
@@ -187,19 +187,6 @@ export function ProjectPage({ project, onLaunched }: { project: Project; onLaunc
     window.addEventListener('keydown', k, true);
     return () => window.removeEventListener('keydown', k, true);
   }, []);
-
-  const install = async () => {
-    setInstalling(true);
-    try {
-      const i = await api.installClaude();
-      setClaude(i);
-      toast(i.exe ? `Claude Code ${i.version ?? ''} installato` : 'Claude Code non trovato: controlla la finestra di PowerShell', i.exe ? 'success' : 'error');
-    } catch (e) {
-      toast(String(e), 'error');
-    } finally {
-      setInstalling(false);
-    }
-  };
 
   const nSess = sessions?.filter((s) => !isArch(s)).length;
   const nCmd = usableCommands(skills, cfg.off).length;

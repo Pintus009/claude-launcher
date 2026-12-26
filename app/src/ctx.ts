@@ -24,7 +24,8 @@ export type AppCtx = {
   /** Cambia a ogni rilettura completa: le pagine ricaricano i loro dati. */
   rev: number;
   updateDb: (fn: (d: Db) => void) => Promise<void>;
-  updateUi: (patch: Partial<Ui>) => Promise<boolean>;
+  /** Una funzione parte dalle preferenze di quel momento, non da quelle dell'ultimo disegno. */
+  updateUi: (patch: Partial<Ui> | ((ui: Ui) => Partial<Ui>)) => Promise<boolean>;
   toast: (text: string, intent?: Intent) => void;
   /** Apre un menu al mouse o sotto il suo pulsante. */
   menu: (r: MenuReq) => void;

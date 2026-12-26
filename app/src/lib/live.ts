@@ -53,9 +53,16 @@ export function liveText(s: LiveSession): string {
 
 /** Nome della finestra di un avvio. Diverso ogni volta, così la sessione sta sempre nella prima scheda della sua finestra. */
 export const windowName = (id: string, at: number) => `cl-${id.slice(0, 8)}-${at.toString(36)}`;
+/** Avvii da ricordare, il nuovo compreso. Quello di prima della stessa sessione resta come "id#ora": dopo /clear la sua finestra è ancora aperta. */
+export const withOpened = (opened: Record<string, number> | undefined, id: string, at: number, keep: number): Record<string, number> => {
+  const old = opened?.[id];
+  const all = { ...(opened ?? {}), ...(old != null && { [`${id}#${old.toString(36)}`]: old }), [id]: at };
+  return Object.fromEntries(Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, keep));
+};
 /** Finestra di una sessione avviata dal launcher; null se è partita da un altro terminale. `opened`: sessione -> ora dell'avvio. */
 export const windowOf = (s: LiveSession | undefined, opened: Record<string, number> | undefined): string | null => {
   const id = s?.origin ?? s?.id;
-  const at = id ? opened?.[id] : undefined;
-  return s && id && at != null && s.started > at - 5000 && s.started < at + 180000 ? windowName(id, at) : null;
+  if (!s || !id || !opened) return null;
+  const ats = Object.entries(opened).filter(([k, at]) => (k === id || k.startsWith(`${id}#`)) && s.started > at - 5000 && s.started < at + 180000).map(([, at]) => at);
+  return ats.length ? windowName(id, Math.max(...ats)) : null;
 };

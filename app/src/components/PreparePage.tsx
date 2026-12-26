@@ -1,5 +1,5 @@
 // «Prepara questo PC»: che cosa c'è, che cosa manca, installazione. Il lavoro lo fa prepara.rs e continua anche uscendo da qui.
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useApp } from '../ctx';
 import { api, type SetupItem } from '../lib/api';
 import { GROUPS, partName, useSetup, type Part } from '../lib/prepara';
@@ -43,18 +43,11 @@ function Row({ part, item, inBatch, picked, busy, onPick, onRetry }: { part: Par
 }
 
 export function PreparePage() {
-  const { toast, setClaude, updateUi, go } = useApp();
+  const { toast, updateUi, go } = useApp();
   const { setup, setSetup, error, scan } = useSetup();
   const [picks, setPicks] = useState(chosen);
   const [fixing, setFixing] = useState(false);
-  const was = useRef(false);
   const running = !!setup?.running;
-
-  // finito: Claude Code può essere appena arrivato
-  useEffect(() => {
-    if (was.current && !running) api.claudeInfo().then(setClaude, () => {});
-    was.current = running;
-  }, [running, setClaude]);
 
   if (error) return <div className="page prep"><Notice intent="error" action={<Btn onClick={scan}>Riprova</Btn>}>Il controllo del PC non è riuscito: {error}</Notice></div>;
   if (!setup) return <div className="page prep"><Wait label="Guardo che cosa c'è già…" /></div>;

@@ -33,7 +33,7 @@ const SECTIONS: { title: string; steps: string[] }[] = [
   ] },
   { title: 'Cercare nelle sessioni vecchie', steps: [
     'Scrivi nel filtro della scheda Sessioni e l\'elenco si restringe subito per titolo e primo messaggio.',
-    'Premi Invio, o “Cerca nei messaggi”, per cercare dentro le conversazioni. Ogni risultato mostra un estratto.',
+    'Premi Invio, o “Cerca nei tuoi messaggi”, per cercare in ciò che hai scritto a Claude. Le sue risposte non contano. Ogni risultato mostra un estratto.',
     'Si vedono le prime 10 sessioni. “Mostra altre” apre il resto, “Mostra archiviate” aggiunge quelle archiviate nell\'app Claude.',
   ] },
   { title: 'Ridurre i token all\'avvio', steps: [

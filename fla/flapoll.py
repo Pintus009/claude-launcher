@@ -32,7 +32,13 @@ def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    for left in range(20, -1, -1):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # su Windows fallisce se in quell'istante qualcuno legge il file
+            if not left:
+                raise
+            time.sleep(0.02)
 
 
 def read_json(path, default=None):

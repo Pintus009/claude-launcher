@@ -5,6 +5,7 @@ import { open as pickDir } from '@tauri-apps/plugin-dialog';
 import { api, type Account, type AccountStatus, type Extras, type UpdateState } from '../lib/api';
 import { REPLY_LANGS, SHELLS, modeName } from '../lib/options';
 import { fmtDate, fmtTok, since } from '../lib/format';
+import { useInstall } from '../lib/install';
 import { systemStill } from '../lib/motion';
 import { replyLangOf, useApp, warnOf } from '../ctx';
 import { Btn, Field, Modal, Select, Switch, Wait } from './ui';
@@ -59,14 +60,14 @@ const flaText = (x: Extras | null) => !x ? 'Lettura…'
     : x.missing.length ? <>{FLA_WHAT} {x.fla === 'on' ? 'È acceso, ma manca' : 'Per usarlo serve'}: {x.missing.join('; ')}.</> : FLA_WHAT;
 
 export function SettingsPage() {
-  const { db, ui, paths, account, claude, gone, updateDb, updateUi, toast, switchAccount, reloadAll, setClaude, go, confirm } = useApp();
+  const { db, ui, paths, account, claude, gone, updateDb, updateUi, toast, switchAccount, reloadAll, go, confirm } = useApp();
   const workspace = db.settings.workspace || paths?.workspace || '';
   const accounts = db.settings.accounts ?? [];
   const lang = replyLangOf(ui);
   const [status, setStatus] = useState<Record<string, AccountStatus>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({}); // durante il controllo i pulsanti restano al loro posto
   const [addOpen, setAddOpen] = useState(false);
-  const [installing, setInstalling] = useState(false);
+  const { installing, install } = useInstall();
   const [shells, setShells] = useState<string[]>([]);
   useEffect(() => { api.shells().then(setShells, () => {}); }, []);
   const [extras, setExtras] = useState<Extras | null>(null);
@@ -75,7 +76,7 @@ export function SettingsPage() {
     let on = true; // cambiando account, la risposta di quello di prima non conta più
     api.extras().then((x) => { if (on) setExtras(x); }, () => {});
     return () => { on = false; };
-  }, [account?.id]);
+  }, [account?.id, claude?.version]);
   const setFla = async (on: boolean) => {
     if (flaBusy) return;
     setFlaBusy(true);
@@ -145,10 +146,6 @@ export function SettingsPage() {
     if (account?.id === a.id) await switchAccount('');
     await updateDb((d) => { d.settings.accounts = (d.settings.accounts ?? []).filter((x) => x.id !== a.id); });
     if (a.dir) api.barForget(a.dir).catch((e) => toast(`Barra di stato non rimessa com'era: ${e}`, 'error'));
-  };
-  const install = async () => {
-    setInstalling(true);
-    try { setClaude(await api.installClaude()); } catch (e) { toast(String(e), 'error'); } finally { setInstalling(false); }
   };
 
   /** Il controllo non ha dato risposta: non vuol dire che l'account sia scollegato. */

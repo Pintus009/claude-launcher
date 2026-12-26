@@ -190,7 +190,7 @@ def cmd_status(args):
     if fla:
         state = f"{fla.get('active', 0)}/{fla.get('total', 0)} modelli" if fla.get("up") else "spento"
         print(f"FreeLLMAPI: {state} (aggiornato {int(time.time() - fla.get('at', 0))} s fa)")
-    metas = sorted((read_json(p, {}) for p in JOBS.glob("*.json")), key=lambda m: m.get("started", 0))[-10:]
+    metas = sorted((m for p in JOBS.glob("*.json") if (m := read_json(p)) and "id" in m), key=lambda m: m.get("started", 0))[-10:]
     for m in metas:
         extra = f" [{m.get('model')}]" if m.get("status") == "ok" else f" {m.get('error', '')}" if m.get("status") == "fail" else ""
         print(f"{m['id']} {m['type']:<10} {m['status']:<7}{extra} {m.get('task', '')[:50]}")

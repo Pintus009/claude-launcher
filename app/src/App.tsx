@@ -121,7 +121,8 @@ export default function App() {
   const ui: Ui = useMemo(() => prefs?.ui ?? {}, [prefs]);
 
   // preferenze: le chiavi sconosciute restano. Salvate subito, così chiudere la finestra non le perde.
-  const updateUi = useCallback(async (patch: Partial<Ui>): Promise<boolean> => {
+  const updateUi = useCallback(async (p: Partial<Ui> | ((ui: Ui) => Partial<Ui>)): Promise<boolean> => {
+    const patch = typeof p === 'function' ? p(prefsRef.current.ui ?? {}) : p;
     const next: Prefs = { ...prefsRef.current, ui: { ...(prefsRef.current.ui ?? {}), ...patch } };
     prefsRef.current = next;
     if ('motion' in patch) setMotion(patch.motion);
@@ -220,12 +221,26 @@ export default function App() {
     window.addEventListener('focus', h);
     return () => window.removeEventListener('focus', h);
   }, [loadSums]);
-  // finché manca, Claude Code si può installare o aggiornare anche da fuori: tornando qui si guarda di nuovo
+  // Claude Code si installa o si aggiorna anche da fuori e da «Prepara questo PC»: tornando qui, e a ogni passo di quella, si guarda di nuovo
+  const looked = useRef(0);
   useEffect(() => {
-    if (!claude || claude.exe) return;
-    const h = () => { api.claudeInfo().then((i) => { if (i.exe || i.npm !== claude.npm) setClaude(i); }, () => {}); };
+    if (!claude) return;
+    let on = true, off = () => {};
+    const look = () => {
+      api.claudeInfo().then((i) => {
+        if (!on || (i.exe === claude.exe && !i.version)) return; // la copia si sta aggiornando: vale ancora la versione di prima
+        if (i.exe !== claude.exe || i.version !== claude.version || i.npm !== claude.npm) setClaude(i);
+      }, () => {});
+    };
+    // chiedere la versione avvia claude.exe: se c'è già, al massimo ogni 10 secondi
+    const h = () => {
+      if (claude.exe && Date.now() - looked.current < 10000) return;
+      looked.current = Date.now();
+      look();
+    };
     window.addEventListener('focus', h);
-    return () => window.removeEventListener('focus', h);
+    listen('prepara', look).then((f) => { if (on) off = f; else f(); }).catch(() => {});
+    return () => { on = false; off(); window.removeEventListener('focus', h); };
   }, [claude]);
 
   if (fatal) {

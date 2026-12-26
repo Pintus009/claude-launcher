@@ -1,7 +1,7 @@
 {
   "name": "claude-launcher",
   "private": true,
-  "version": "5.6.1",
+  "version": "5.6.2",
   "type": "module",
   "scripts": {
     "predev": "node scripts/fetch-docs.mjs",

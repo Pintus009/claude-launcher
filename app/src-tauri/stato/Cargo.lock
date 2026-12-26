@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "claude-stato"
-version = "5.6.1"
+version = "5.6.2"
 dependencies = [
  "serde_json",
  "sha1_smol",

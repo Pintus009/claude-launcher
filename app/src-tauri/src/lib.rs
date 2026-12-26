@@ -97,8 +97,23 @@ fn proj_root() -> PathBuf {
     claude_dir().join("projects")
 }
 fn dir_for(path: &str) -> PathBuf {
-    let s: String = path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    proj_root().join(s)
+    proj_root().join(dir_name(path))
+}
+/// Il nome che Claude Code dà alla cartella delle trascrizioni: un '-' per ogni unità UTF-16 che non è lettera o cifra ASCII
+/// (un'emoji ne vale due); oltre 200 caratteri i primi 200 e un'impronta del percorso in base 36.
+fn dir_name(path: &str) -> String {
+    let u: Vec<u16> = path.encode_utf16().collect();
+    let s: String = u.iter().map(|c| u8::try_from(*c).ok().filter(u8::is_ascii_alphanumeric).map_or('-', char::from)).collect();
+    if s.len() <= 200 {
+        return s;
+    }
+    let mut h = u.iter().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(*c as i32)).unsigned_abs();
+    let mut tail = vec![];
+    while h > 0 || tail.is_empty() {
+        tail.insert(0, char::from_digit(h % 36, 36).unwrap_or('0'));
+        h /= 36;
+    }
+    format!("{}-{}", &s[..200], tail.into_iter().collect::<String>())
 }
 fn claude_pkg_roots() -> Vec<PathBuf> {
     let la = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("Packages");
@@ -139,6 +154,13 @@ fn read_json(p: &Path) -> Option<Value> {
 fn write_atomic(p: &Path, b: &[u8]) -> Result<(), String> {
     let tmp = p.with_extension("json.tmp");
     fs::write(&tmp, b).map_err(|e| e.to_string())?;
+    // antivirus o copia di sicurezza possono tenere il file un attimo
+    for _ in 0..10 {
+        if fs::rename(&tmp, p).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
     fs::rename(&tmp, p).map_err(|e| e.to_string())
 }
 /// Avvisi per l'interfaccia (es. file di dati rovinato); li ritira il comando `warnings`.
@@ -583,7 +605,8 @@ fn snippet(text: &str, q: &str) -> Option<String> {
 /// Ogni risultato porta la sua riga (`session`): può stare oltre le 200 dell'elenco.
 #[tauri::command(async)]
 fn search_sessions(path: String, q: String) -> Vec<Value> {
-    let q = q.trim().to_lowercase();
+    // spazi come nel testo dove si cerca (snippet)
+    let q = q.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     if q.is_empty() {
         return vec![];
     }
@@ -655,7 +678,8 @@ fn parse_status(out: &str) -> Value {
     for line in out.lines() {
         if let Some(h) = line.strip_prefix("## ") {
             if let Some(b) = h.strip_prefix("No commits yet on ") {
-                branch = Some(b.to_string());
+                // clonato da un repository vuoto: "main...origin/main [gone]"
+                branch = b.split("...").next().map(String::from);
             } else if h.starts_with("HEAD (no branch)") {
                 branch = None;
             } else {
@@ -763,7 +787,8 @@ fn skills(path: Option<String>) -> Vec<Value> {
     let mut add = |name: String, desc: Option<String>, source: &str, kind: &str, enabled: bool| {
         out.push(json!({ "name": name, "description": desc, "source": source, "kind": kind, "enabled": enabled }));
     };
-    let stem = |p: &Path| p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    // un comando in una sottocartella si chiama sottocartella:nome
+    let cmd_name = |root: &Path, p: &Path| p.strip_prefix(root).unwrap_or(p).with_extension("").components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join(":");
     let parent_name = |p: &Path| p.parent().and_then(|d| d.file_name()).map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
     let is_skill = |p: &Path| p.file_name().map(|n| n == "SKILL.md").unwrap_or(false);
     let is_md = |p: &Path| p.extension().map(|e| e == "md").unwrap_or(false);
@@ -776,10 +801,11 @@ fn skills(path: Option<String>) -> Vec<Value> {
         add(n.unwrap_or_else(|| parent_name(&f)), d, "user", "skill", true);
     }
     let mut fl = vec![];
-    walk(&claude.join("commands"), 2, &mut fl, &is_md);
+    let root = claude.join("commands");
+    walk(&root, 2, &mut fl, &is_md);
     for f in fl {
         let (_, d) = frontmatter(&f);
-        add(stem(&f), d, "user", "command", true);
+        add(cmd_name(&root, &f), d, "user", "command", true);
     }
     // plugin
     let project = path.as_deref().unwrap_or("");
@@ -800,7 +826,7 @@ fn skills(path: Option<String>) -> Vec<Value> {
                 walk(&root.join("commands"), 1, &mut fl, &is_md);
                 for f in fl {
                     let (_, d) = frontmatter(&f);
-                    add(format!("{pn}:{}", stem(&f)), d, &pn, "command", on);
+                    add(format!("{pn}:{}", cmd_name(&root.join("commands"), &f)), d, &pn, "command", on);
                 }
             }
         }
@@ -818,7 +844,7 @@ fn skills(path: Option<String>) -> Vec<Value> {
         walk(&pc.join("commands"), 2, &mut fl, &is_md);
         for f in fl {
             let (_, d) = frontmatter(&f);
-            add(stem(&f), d, "project", "command", true);
+            add(cmd_name(&pc.join("commands"), &f), d, "project", "command", true);
         }
     }
     out
@@ -965,7 +991,7 @@ fn with_compact(mut v: Value, settings: &[Value], sys: &dyn Fn(&str) -> Option<S
     let keys = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"];
     let chosen = settings.iter().any(|s| !s["autoCompactWindow"].is_null() || keys.iter().any(|k| !s["env"][k].is_null()));
     if !chosen && sys(keys[1]).is_none() {
-        // launch toglie le variabili CLAUDE_CODE_*: quella messa in Windows va ripetuta qui
+        // --settings vale più dell'ambiente: la soglia messa in Windows va ripetuta qui
         v["env"][keys[0]] = json!(sys(keys[0]).unwrap_or_else(|| COMPACT_AT.to_string()));
     }
     v
@@ -1453,16 +1479,8 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     if let Some(p) = opts.prompt.as_deref().map(|p| p.trim_end_matches(['\\', ' '])).filter(|p| !p.trim().is_empty()) {
         s.push_str(&format!(" \"{}\"", p.replace('"', "'")));
     }
-    let clean = |c: &mut Command| {
-        for (k, _) in std::env::vars() {
-            if k.starts_with("CLAUDE_CODE_") || k == "CLAUDECODE" {
-                c.env_remove(k);
-            }
-        }
-    };
 
     let mut c = Command::new("wt.exe");
-    clean(&mut c);
     #[cfg(windows)]
     {
         let tab = Tab { window: opts.window.clone().filter(|w| is_window(w)), title: &opts.title, color: &opts.color };
@@ -1473,7 +1491,6 @@ fn launch(opts: LaunchOpts) -> Result<Value, String> {
     }
 
     let mut c = Command::new("powershell.exe");
-    clean(&mut c);
     #[cfg(windows)]
     c.raw_arg(&s).creation_flags(NEW_CONSOLE);
     c.spawn().map(|_| json!({ "wt": false, "bar": no_bar })).map_err(|e| e.to_string())
@@ -1512,14 +1529,10 @@ fn open_dir(path: String) -> Result<(), String> {
 // Ogni account aggiuntivo è una cartella di configurazione di Claude Code (CLAUDE_CONFIG_DIR) con accesso,
 // sessioni, impostazioni e plugin propri. Il launcher non legge né scrive credenziali: usa `claude auth`.
 
-/// Ambiente dei comandi della CLI per un account: niente variabili di una eventuale sessione Claude padre;
-/// CLAUDE_CONFIG_DIR = cartella dell'account (None o vuota = predefinito: l'ambiente resta com'è).
+/// Ambiente dei comandi della CLI per un account: CLAUDE_CONFIG_DIR = cartella dell'account (None o vuota = predefinito: l'ambiente
+/// resta com'è). Le variabili di una eventuale sessione Claude padre le ha già tolte drop_session_env; le CLAUDE_CODE_* che restano
+/// le ha messe l'utente in Windows (accesso, Bedrock, Git Bash) e servono.
 fn cli_env(c: &mut Command, dir: &Option<String>) {
-    for (k, _) in std::env::vars() {
-        if k.starts_with("CLAUDE_CODE_") || k == "CLAUDECODE" {
-            c.env_remove(k);
-        }
-    }
     if let Some(d) = dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
         c.env("CLAUDE_CONFIG_DIR", d);
     }
@@ -1827,10 +1840,14 @@ fn pick_claude(mut found: Vec<PathBuf>) -> Option<PathBuf> {
     }
     // l'app desktop tiene ogni versione in una cartella col suo numero; alle altre si chiede
     newest(found.into_iter().map(|p| {
-        let named = p.ancestors().skip(1).filter_map(|d| version_of(&d.file_name()?.to_string_lossy())).next();
-        let v = named.or_else(|| version_of(exec(&p.to_string_lossy(), &["--version"])?.split_whitespace().next()?));
+        let v = named_version(&p).or_else(|| version_of(exec(&p.to_string_lossy(), &["--version"])?.split_whitespace().next()?));
         (p, v)
     }).collect())
+}
+/// La versione scritta nel percorso, solo dell'app desktop (claude-code\<versione>\…): altrove può essere quella di Node.
+fn named_version(p: &Path) -> Option<[u32; 3]> {
+    let of_app = |d: &&Path| d.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case("claude-code"));
+    p.ancestors().skip(1).filter(of_app).find_map(|d| version_of(&d.file_name()?.to_string_lossy()))
 }
 /// "2.1.354" -> [2, 1, 354].
 fn version_of(s: &str) -> Option<[u32; 3]> {
@@ -3155,8 +3172,13 @@ fn drop_session_env() {
         std::env::remove_var(k);
     }
     for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy().starts_with("CLAUDE_CODE_") {
-            std::env::remove_var(k);
+        let name = k.to_string_lossy();
+        if name.starts_with("CLAUDE_CODE_") {
+            // quelle salvate in Windows sono dell'utente, non della sessione
+            match win::saved_env(&name) {
+                Some(v) => std::env::set_var(&k, v),
+                None => std::env::remove_var(&k),
+            }
         }
     }
 }
@@ -3280,6 +3302,12 @@ mod tests {
             assert!(!on(k), "{k}");
         }
         assert!(on("PROVA_RESTA") && on("PATH"));
+        // le CLAUDE_CODE_* che non vengono da una sessione restano ai comandi della CLI
+        std::env::set_var("CLAUDE_CODE_USE_BEDROCK", "1");
+        let mut c = Command::new("x");
+        cli_env(&mut c, &None);
+        assert!(!c.get_envs().any(|(k, _)| k == "CLAUDE_CODE_USE_BEDROCK"));
+        std::env::remove_var("CLAUDE_CODE_USE_BEDROCK");
     }
 
     #[test]
@@ -3567,6 +3595,7 @@ mod tests {
         let out2 = "## No commits yet on main\n";
         let v2 = parse_status(out2);
         assert_eq!(v2["branch"], "main");
+        assert_eq!(parse_status("## No commits yet on main...origin/main [gone]\n")["branch"], "main");
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -3994,7 +4023,32 @@ mod tests {
     }
 
     #[test]
+    fn cartella_delle_trascrizioni_come_claude_code() {
+        // nomi letti da claude.exe 2.1.354
+        assert_eq!(dir_name("C:\\w\\è🚀x"), "C--w----x");
+        assert_eq!(dir_name("C:\\a_b"), "C--a-b");
+        let long = format!("C:\\Users\\Public\\cl-prova\\{}\\{}", "a".repeat(90), "b".repeat(90));
+        let n = dir_name(&long);
+        assert!(n.ends_with("-fkw6mm"), "{n}");
+    }
+
+    #[test]
+    fn comandi_in_sottocartelle() {
+        let dir = tmp("comandi");
+        fs::create_dir_all(dir.join(".claude/commands/sub")).unwrap();
+        fs::write(dir.join(".claude/commands/uno.md"), "x").unwrap();
+        fs::write(dir.join(".claude/commands/sub/due.md"), "x").unwrap();
+        let v = skills(Some(dir.to_string_lossy().to_string()));
+        let has = |n: &str| v.iter().any(|s| s["name"] == n);
+        assert!(has("uno") && has("sub:due") && !has("due"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn claude_exe_piu_nuovo() {
+        let named = |p: &str| named_version(Path::new(p));
+        assert_eq!(named("C:\\x\\claude-code\\2.1.358\\abc\\claude.exe"), Some([2, 1, 358]));
+        assert_eq!(named("D:\\node\\22.13.0\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"), None);
         let v = |l: &[(&str, Option<[u32; 3]>)]| newest(l.iter().map(|(p, n)| (PathBuf::from(p), *n)).collect()).unwrap();
         assert_eq!(v(&[("app", Some([2, 1, 70])), ("nativo", Some([2, 1, 354]))]), PathBuf::from("nativo"));
         assert_eq!(v(&[("app", Some([2, 1, 354])), ("nativo", Some([2, 1, 354]))]), PathBuf::from("app"));

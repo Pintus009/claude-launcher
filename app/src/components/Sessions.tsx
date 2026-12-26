@@ -59,7 +59,7 @@ export function Sessions({ sessions, isArch, warn, path, go }: Props) {
     const s = q.trim();
     if (!s) return;
     const n = ++seq.current;
-    field.current?.focus(); // il pulsante "Cerca nei messaggi" sparisce
+    field.current?.focus(); // il pulsante "Cerca nei tuoi messaggi" sparisce
     setSearching(true);
     try {
       const found = await api.searchSessions(path, s);
@@ -70,7 +70,7 @@ export function Sessions({ sessions, isArch, warn, path, go }: Props) {
   /** Il fuoco passa alla prima riga comparsa. */
   const more = () => { flushSync(() => setAll(true)); list.current?.querySelectorAll<HTMLElement>('[data-row]')[FIRST]?.focus(); };
   const found = !q.trim() ? ''
-    : hits ? (hits.list.length ? `${hits.list.length} ${hits.list.length === 1 ? 'sessione contiene' : 'sessioni contengono'} “${hits.q}”` : `Nessun messaggio contiene “${hits.q}”.`)
+    : hits ? (hits.list.length ? `${hits.list.length} ${hits.list.length === 1 ? 'sessione contiene' : 'sessioni contengono'} “${hits.q}”` : `Nessuno dei tuoi messaggi contiene “${hits.q}”.`)
       : rows.length ? `${rows.length} ${rows.length === 1 ? 'titolo corrisponde' : 'titoli corrispondono'}` : 'Nessun titolo corrisponde.';
 
   const row = (s: SessionRow, snippet?: string) => {
@@ -113,15 +113,15 @@ export function Sessions({ sessions, isArch, warn, path, go }: Props) {
   return (
     <div className="sessions" ref={box} data-flip>
       <div className="tools">
-        <Search inputRef={field} value={q} busy={searching} said={searching ? '' : found} label="Filtra le sessioni" placeholder="Filtra o cerca nei messaggi" onChange={change} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void search(); } if (e.key === 'Escape' && q) { e.preventDefault(); change(''); } }} />
+        <Search inputRef={field} value={q} busy={searching} said={searching ? '' : found} label="Filtra le sessioni" placeholder="Filtra o cerca nei tuoi messaggi" onChange={change} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void search(); } if (e.key === 'Escape' && q) { e.preventDefault(); change(''); } }} />
       </div>
 
       {q.trim() && (
         <div className="found">
           <span>{found}</span>
           {hits ? <Btn small kind="ghost" onClick={() => setHits(null)}>Torna all'elenco</Btn>
-            : searching ? <Wait label="Ricerca nei messaggi…" />
-              : <Btn small onClick={() => void search()}>Cerca nei messaggi<kbd>Invio</kbd></Btn>}
+            : searching ? <Wait label="Ricerca nei tuoi messaggi…" />
+              : <Btn small onClick={() => void search()}>Cerca nei tuoi messaggi<kbd>Invio</kbd></Btn>}
         </div>
       )}
 

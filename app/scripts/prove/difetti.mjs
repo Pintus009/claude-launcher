@@ -65,7 +65,7 @@ const T = {
     await p.js(`document.activeElement.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))`); await sleep(100); await p.key('f', { ctrl: true, wait: 150 }); ok('Ctrl+F chiude il menu', !(await p.js(`!!document.querySelector('.menu:popover-open')`)) && (await act(p)) === 'Cerca progetti', await act(p)); return p; },
   'fuoco dopo i pulsanti': async () => { const p = await b.page({ v: { live: false } });
     await enter(p, btn('Mostra altre')); ok('Mostra altre: prima riga nuova', (await p.js(`[...document.querySelectorAll('.stop [data-row]')].indexOf(document.activeElement)`)) === 10, await act(p));
-    await p.click('.sessions .field'); await p.type('hook'); await enter(p, btn('Cerca nei messaggi')); ok('Cerca nei messaggi: campo', (await act(p)) === 'Filtra le sessioni', await act(p));
+    await p.click('.sessions .field'); await p.type('hook'); await enter(p, btn('Cerca nei tuoi messaggi')); ok('Cerca nei tuoi messaggi: campo', (await act(p)) === 'Filtra le sessioni', await act(p));
     await p.click('[data-tab="commands"]'); await enter(p, btn('Mostra tutti')); ok('Mostra tutti: prima riga nuova', (await p.js(`[...document.querySelectorAll('.cmd [data-row]')].indexOf(document.activeElement)`)) === 8, await act(p));
     await p.click('[data-tab="startup"]'); await p.click('.ld .switch input'); await enter(p, btn('Riattiva tutto')); ok('Riattiva tutto', (await act(p)) !== 'BODY', await act(p)); return p; },
   'fuoco in Impostazioni': async () => { const p = await b.page({ v: { accounts: true, hidden: true } }); await p.click(btn('Impostazioni')); await sleep(150);
@@ -115,6 +115,21 @@ const T = {
     await p.click('.go-new', { wait: 300 }); const l = (await p.js('window.__launches')).at(-1); ok('avvio con quelli', l?.model === 'opus' && l.effort === 'high' && l.ultracode === true && l.perm === 'bypassPermissions' && l.speed === 'standard' && l.path === a.path, l);
     const v = await make('vecchio'); ok('cartella che c\'era già: impostazioni generali', v && !v.launch, v);
     ok('gli altri non cambiano', await p.js(`window.__db.projects.filter(x=>x.launch).length`) === 2, await p.js(`window.__db.projects.filter(x=>x.launch).map(x=>x.name)`)); return p; },
+  'Claude Code aggiornato da fuori': async () => { const p = await b.page({ v: { cli: '2.1.353' } }); await p.click(btn('Impostazioni')); await sleep(200); const t = () => p.js(`document.querySelector('.settings').innerText`); ok('prima lo chiede', /serve la 2\.1\.354/.test(await t()));
+    const x = (await calls(p, 'extras')).length; await p.js(`window.__V.cli='2.1.354';window.dispatchEvent(new Event('focus'))`); await sleep(200); ok('tornando qui è a posto', !/serve la 2\.1\.354/.test(await t()) && /2\.1\.354/.test(await t())); ok('rilegge la barra', (await calls(p, 'extras')).length === x + 1);
+    const c = (await calls(p, 'claude_info')).length; await p.js(`for(let i=0;i<5;i++)window.dispatchEvent(new Event('focus'))`); await sleep(100); ok('non a ogni ritorno', (await calls(p, 'claude_info')).length === c); return p; },
+  'Claude Code arrivato dalla preparazione': async () => { const p = await b.page({ v: { noclaude: true } }); const no = () => p.js(`/non è installato su questo PC/.test(document.querySelector('.main').innerText)`); ok('manca', await no());
+    await p.js(`window.__V.noclaude=false;window.__emit('prepara',null)`); await sleep(200); ok('l\'avviso sparisce', !(await no())); return p; },
+  'una sola installazione': async () => { const p = await b.page({ v: { noclaude: true } }); const n = async () => (await calls(p, 'install_claude')).length; const off = () => p.js(`(()=>{const e=${btn('Installa')};return e?.ariaDisabled==='true'||e?.disabled===true})()`);
+    await p.js(`(()=>{const i=window.__TAURI_INTERNALS__,f=i.invoke;i.invoke=(c,a)=>c==='install_claude'?(window.__calls.push([c,a]),new Promise(r=>{window.__fine=r})):f(c,a)})()`); await p.click(btn('Installa Claude Code'), { wait: 100 });
+    await p.click('.proj:nth-child(3) .proj-btn', { wait: 200 }); ok('altro progetto', await off()); await p.js(`${btn('Installa')}.click()`); await p.click(btn('Impostazioni')); await sleep(200); ok('Impostazioni', await p.js(`(()=>{const e=[...document.querySelectorAll('.settings button')].find(x=>/^Installazione/.test(x.textContent));return !!e&&(e.disabled||e.ariaDisabled==='true')})()`)); ok('una finestra', await n() === 1, await n());
+    await p.js(`window.__V.noclaude=false;window.__fine({exe:'C:\\\\claude.exe',version:'2.1.354'})`); await sleep(200); ok('finita', (await toast(p)).some((t) => /installato/.test(t)), await toast(p)); return p; },
+  'ripresa dopo /clear': async () => { const p = await b.page();
+    await emitLive(p, `(l)=>{l[0].origin=l[0].id;l[0].id='${uid(77)}'}`); await sleep(100); await p.click(`.stop[data-id="${uid(1)}"] [data-row]`, { wait: 300 }); ok('ripresa', (await p.js('window.__launches'))?.length === 1);
+    await p.click('.live-btn.busy', { wait: 150 }); const c = await calls(p, 'focus_session'); ok('la prima finestra si ritrova', c.length === 1 && c[0].pid === 101 && c[0].window !== (await p.js('window.__launches'))[0].window, [c, await toast(p)]); return p; },
+  'due avvii insieme': async () => { const p = await b.page({ v: { live: false } }); await p.js(`(()=>{const i=window.__TAURI_INTERNALS__,f=i.invoke;i.invoke=async(c,a)=>{if(c==='launch')await new Promise(r=>setTimeout(r,600));return f(c,a)}})()`);
+    await p.click('.go-new', { wait: 50 }); await p.click('.proj:nth-child(3) .proj-btn', { wait: 200 }); await p.click('.go-new', { wait: 1200 }); const l = await p.js('window.__launches'), s = (await calls(p, 'save_prefs')).at(-1);
+    ok('ricordati tutti e due', l?.length === 2 && l.every((x) => JSON.stringify(s).includes(x.newId)), [l?.length, s]); return p; },
   'maniglia': async () => { const p = await b.page(); ok('24 px', await p.js(`document.querySelector('.side-grip').getBoundingClientRect().width`) >= 24); return p; },
 };
 const todo = Object.entries(T).filter(([t]) => t.includes(process.argv[2] ?? ''));
