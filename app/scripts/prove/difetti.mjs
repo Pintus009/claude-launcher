@@ -109,6 +109,12 @@ const T = {
     await p.click('.proj:nth-child(2) .proj-btn', { wait: 200 }); await go(); ok('ancora in corso al rientro', await p.js(`${btn('Accedi')}.ariaDisabled==='true'`)); const c = (await calls(p, 'account_status')).length;
     await p.js('window.__fine(1)'); await sleep(200); ok('dice che non è riuscito', (await toast(p)).includes('Accesso non completato'), await toast(p)); ok('ricontrolla', (await calls(p, 'account_status')).length === c + 1); ok('si può riprovare', !(await p.js(`${btn('Accedi')}.ariaDisabled==='true'`)));
     await p.click(btn('Accedi'), { wait: 100 }); await p.js(`document.querySelectorAll('.toast button').forEach(e=>e.click())`); await sleep(300); await p.js('window.__fine(0)'); await sleep(200); ok('riuscito, nessun errore', !(await toast(p)).includes('Accesso non completato'), await toast(p)); ok('due accessi', await n() === 2, await n()); return p; },
+  'predefiniti di un progetto nuovo': async () => { const p = await b.page({});
+    const make = async (name) => { await p.click(btn('Nuovo progetto')); await sleep(200); await p.js(`(()=>{const i=document.querySelector('.field[autocomplete=off]:not([type=search])');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(name)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`); await p.click(btn('Crea'), { wait: 300 }); return p.js(`window.__db.projects.find(x=>x.name===${JSON.stringify(name)})`); };
+    const a = await make('appena nato'); ok('scritti nel progetto', JSON.stringify(a?.launch) === JSON.stringify({ model: 'opus', effort: 'high', ultracode: true, perm: 'bypassPermissions', speed: 'standard' }), a);
+    await p.click('.go-new', { wait: 300 }); const l = (await p.js('window.__launches')).at(-1); ok('avvio con quelli', l?.model === 'opus' && l.effort === 'high' && l.ultracode === true && l.perm === 'bypassPermissions' && l.speed === 'standard' && l.path === a.path, l);
+    const v = await make('vecchio'); ok('cartella che c\'era già: impostazioni generali', v && !v.launch, v);
+    ok('gli altri non cambiano', await p.js(`window.__db.projects.filter(x=>x.launch).length`) === 2, await p.js(`window.__db.projects.filter(x=>x.launch).map(x=>x.name)`)); return p; },
   'maniglia': async () => { const p = await b.page(); ok('24 px', await p.js(`document.querySelector('.side-grip').getBoundingClientRect().width`) >= 24); return p; },
 };
 const todo = Object.entries(T).filter(([t]) => t.includes(process.argv[2] ?? ''));

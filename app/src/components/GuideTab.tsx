@@ -47,7 +47,7 @@ const SECTIONS: { title: string; steps: string[] }[] = [
     '“Avvia” apre una sessione nuova con “/nome” come primo messaggio e consuma token come un messaggio normale.',
   ] },
   { title: 'Organizzare i progetti', steps: [
-    '“Nuovo progetto”, in basso a sinistra, crea una cartella con un NOTE.md iniziale nella cartella dei progetti.',
+    '“Nuovo progetto”, in basso a sinistra, crea una cartella con un NOTE.md iniziale nella cartella dei progetti. Il progetto parte con Opus, sforzo Alto, Ultracode attivo e permessi Bypass, cioè senza conferme: puoi cambiarli nella sua pagina.',
     'Il pulsante con i tre punti, o il tasto destro, permette di fissare un progetto in alto, aprirne la cartella, nasconderlo o cambiarne il colore.',
     'I prossimi passi arrivano da STATE.md o NOTE.md del progetto.',
   ] },

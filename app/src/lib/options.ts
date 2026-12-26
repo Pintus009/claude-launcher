@@ -51,6 +51,9 @@ export const emptyOff = (): Off => ({ claudemd: [], memory: false, hooks: false,
 const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const pick = (v: unknown, list: Opt[], def: string) => (typeof v === 'string' && list.some((o) => o.value === v) ? v : def);
 
+/** Con cosa nasce un progetto creato da "Nuovo progetto". Quelli già in elenco e le cartelle trovate restano sulle impostazioni generali. */
+export const newLaunch = (): Partial<LaunchCfg> => ({ model: 'opus', effort: 'high', ultracode: true, perm: 'bypassPermissions', speed: 'standard' });
+
 /** Impostazioni di avvio del progetto; se mancano valgono quelle generali di projects.json. */
 export function cfgOf(p: Project | null, s: Settings): LaunchCfg {
   const l = (p?.launch ?? {}) as Partial<LaunchCfg>;

@@ -5,6 +5,7 @@ import { api, type LiveSession, type Project, type Summary } from '../lib/api';
 import { projectActions } from '../lib/actions';
 import { ago } from '../lib/format';
 import { lineOf } from '../lib/lines';
+import { newLaunch } from '../lib/options';
 import { moves, stick, useFlip, useGlide } from '../lib/motion';
 import { useApp } from '../ctx';
 import { LiveList } from './Live';
@@ -167,6 +168,7 @@ export function Sidebar({ projects, sums, current, page, onSelect, onPage, onLiv
   );
 }
 
+const NEW_HINT = 'Parte con Opus, sforzo Alto, Ultracode e permessi Bypass (nessuna conferma): puoi cambiarli prima di avviare.';
 function NewProject({ open, onClose, workspace, onCreated }: { open: boolean; onClose: () => void; workspace: string | null; onCreated: (path: string) => void }) {
   const { updateDb, toast } = useApp();
   const [name, setName] = useState('');
@@ -186,7 +188,9 @@ function NewProject({ open, onClose, workspace, onCreated }: { open: boolean; on
         d.settings.hidden = d.settings.hidden.filter((h) => h.toLowerCase() !== path.toLowerCase());
         const old = d.projects.find((p) => p.path.toLowerCase() === path.toLowerCase());
         if (old) target = old.path;
-        else d.projects.push({ name: n, path, pinned: false, launches: 0, lastUsed: null });
+        const p: Project = old ?? { name: n, path, pinned: false, launches: 0, lastUsed: null };
+        if (created) p.launch ??= newLaunch(); // una cartella che c'era già può contenere codice altrui: niente Bypass senza chiederlo
+        if (!old) d.projects.push(p);
       });
       onCreated(target);
       toast(created ? `Progetto “${n}” creato` : `La cartella “${n}” c'era già: ora è nell'elenco`, created ? 'success' : 'info');
@@ -199,7 +203,7 @@ function NewProject({ open, onClose, workspace, onCreated }: { open: boolean; on
       open={open} onClose={onClose} title="Nuovo progetto" onSubmit={() => void create()}
       actions={<><Btn kind="primary" type="submit" disabled={!name.trim() || busy}>Crea</Btn><Btn kind="ghost" onClick={onClose}>Annulla</Btn></>}
     >
-      <Field label="Nome della cartella" error={err} hint={workspace ? `Viene creata in ${workspace}, con un NOTE.md iniziale.` : 'Viene creata nella cartella dei progetti, con un NOTE.md iniziale.'}>
+      <Field label="Nome della cartella" error={err} hint={workspace ? `Viene creata in ${workspace}, con un NOTE.md iniziale. ${NEW_HINT}` : `Viene creata nella cartella dei progetti, con un NOTE.md iniziale. ${NEW_HINT}`}>
         {(a) => <input {...a} ref={field} className="field" value={name} spellCheck={false} autoComplete="off" onChange={(e) => setName(e.target.value)} />}
       </Field>
     </Modal>
